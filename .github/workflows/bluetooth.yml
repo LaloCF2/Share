@@ -1,6 +1,6 @@
 name: Probar Bluetooth entre dos Android
 on:
-  push: { branches: [desarrollo], paths: ['pruebas/bluetooth.py', '.github/workflows/bluetooth.yml', 'app/src/main/java/com/lalocf/zas/Cerca.kt', 'app/src/main/java/com/lalocf/zas/Puente.kt'] }
+  push: { branches: [desarrollo], paths: ['pruebas/bluetooth.py', '.github/workflows/bluetooth.yml', 'app/src/main/java/com/lalocf/zas/*.kt', 'core/**'] }
   workflow_dispatch:
 permissions: { contents: write }
 concurrency: { group: 'bt-${{ github.ref }}', cancel-in-progress: true }
