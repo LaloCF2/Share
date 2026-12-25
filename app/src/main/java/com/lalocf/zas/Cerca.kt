@@ -95,9 +95,13 @@ class Radio(private val c: Context) {
     private val conocidos = ConcurrentHashMap<String, String>(); private val intentos = ConcurrentHashMap<String, Long>()
     @Volatile private var ficha = ByteArray(0)
 
+    private var callado = false
+    /** Mientras algo pasa por Bluetooth se deja de buscar: escuchar anuncios le roba velocidad. */
+    fun callada(si: Boolean) { if (callado == si) return; callado = si; Zas.refrescar() }
     fun cambioFicha() { ficha = Zas.ficha().toByteArray() }
     private var eraSuave = false
-    @Synchronized fun poner(anunciar: Boolean, buscar: Boolean, suave: Boolean = false) {
+    @Synchronized fun poner(anunciar: Boolean, quiere: Boolean, suave: Boolean = false) {
+        val buscar = quiere && !callado
         cambioFicha()
         val a = ad; if (a == null || !bluetoothPermitido(c) || !a.isEnabled) { anuncia = null; escucha = null; servidor = null; cerrarPuerta(); return }
         try {

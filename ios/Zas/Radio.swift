@@ -17,10 +17,13 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralManagerDelega
     func encender(anunciar: Bool) { prendido = true; anuncia = anunciar
         if c == nil { c = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: false]); p = CBPeripheralManager(delegate: self, queue: .main, options: [CBPeripheralManagerOptionShowPowerAlertKey: false]) } else { centralManagerDidUpdateState(c!); peripheralManagerDidUpdateState(p!) } }
     func apagar() { prendido = false; if c?.state == .poweredOn { c?.stopScan() }; if p?.state == .poweredOn { p?.stopAdvertising() } }
+    private var callado = false
+    /// Mientras algo pasa por Bluetooth se deja de buscar: escuchar anuncios le roba velocidad.
+    func callar(_ si: Bool) { guard callado != si else { return }; callado = si; guard let m = c, m.state == .poweredOn else { return }; if si { m.stopScan() } else { centralManagerDidUpdateState(m) } }
     func anunciar(_ si: Bool) { anuncia = si; if let p = p { peripheralManagerDidUpdateState(p) } }
 
     // MARK: Buscar
-    func centralManagerDidUpdateState(_ m: CBCentralManager) { if m.state == .poweredOn && prendido { m.scanForPeripherals(withServices: [Radio.servicio], options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]) } }
+    func centralManagerDidUpdateState(_ m: CBCentralManager) { if m.state == .poweredOn && prendido && !callado { m.scanForPeripherals(withServices: [Radio.servicio], options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]) } }
     func centralManager(_ m: CBCentralManager, didDiscover x: CBPeripheral, advertisementData a: [String: Any], rssi: NSNumber) {
         vistos[x.identifier] = x
         if let i = conocidos[x.identifier] { senal?(i, rssi.intValue); vi?(Equipo(id: i, nombre: "", tipo: "", ble: x.identifier)); return }

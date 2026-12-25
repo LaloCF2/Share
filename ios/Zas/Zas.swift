@@ -100,7 +100,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         if recuerdos.enlaces.contains(where: { !$0.vivo }) { recuerdos.enlaces.removeAll { !$0.vivo } }
         // Los que entraron por QR no avisan cuando se van: se les toca la puerta de vez en cuando
         if vuelta % 3 == 0 { for e in equipos.values where e.porQr && e.punto == nil && !traspasos.contains(where: { $0.estado.vivo && $0.con.id == e.id }) { let l = e.ips.compactMap { Red.punto($0, e.puerto) }; Task { if let c = try? await Red.conectar(l, limite: 2) { c.cancel() } else if equipos[e.clave]?.ble != nil { equipos[e.clave]?.porQr = false } else { equipos[e.clave] = nil } } } }
-        equipos = equipos.filter { $0.value.punto != nil || $0.value.porQr || Date().timeIntervalSince($0.value.visto) < 25 }
+        equipos = equipos.filter { $0.value.punto != nil || $0.value.porQr || porBluetooth || Date().timeIntervalSince($0.value.visto) < 25 }
         if ven == .diez, let d = p.object(forKey: "diez") as? Date, Date() > d { ven = .confianza }
     }
 
@@ -323,6 +323,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
 
     // MARK: Avisos del motor
 
+    private var porBluetooth: Bool { traspasos.contains { $0.estado.vivo && $0.via == "bluetooth" } }
     var hayVivos: Bool { traspasos.contains { $0.estado.vivo } }
     func decidir(_ id: String) -> Bool? { if bloqueados[id] != nil { return false }; if confianza[id] != nil { return true }; return ven == .confianza || ven == .nadie ? false : nil }
     func oferta(_ e: Entrante) { if entrante != nil { e.responder(false); return }; entrante = e; UINotificationFeedbackGenerator().notificationOccurred(.success); if UIApplication.shared.applicationState != .active { notificar("\(e.traspaso.con.nombre) quiere mandarte algo", resumen(e.traspaso.items)) } }
@@ -332,7 +333,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     func ofertaTerminada(_ e: Entrante) { if entrante === e { entrante = nil } }
     func cambio(_ t: Traspaso) {
         if !traspasos.contains(where: { $0 === t }) { traspasos.append(t); if traspasos.count > 40 { traspasos.removeFirst() } }
-        pulso += 1
+        pulso += 1; if t.cortado { Bitacora.pon("se cortó en \(t.hecho)/\(t.total)") }; radio.callar(porBluetooth)
         if t.estado.vivo { if reloj == nil { UIApplication.shared.isIdleTimerDisabled = true; reloj = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in Task { @MainActor in self?.latir() } } } }
         else {
             if t.con.tipo != "enlace" { anotar(t) }; if t.con.id.count == 16, t.estado == .listo { recuerdos.conocidos.removeAll { $0.id == t.con.id }; recuerdos.conocidos.insert(t.con, at: 0); if recuerdos.conocidos.count > 60 { recuerdos.conocidos.removeLast() } }

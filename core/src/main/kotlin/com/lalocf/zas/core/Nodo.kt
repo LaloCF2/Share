@@ -184,7 +184,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
                 t.canal?.cerrar()
                 val i = e as? IOException ?: IOException(e.message ?: e.toString())
                 val seguir = t.estado == Estado.PASANDO && !t.cancelado && i !is Alto && i !is FuenteRota && (t.mejorando || intentos++ < 5)
-                if (seguir) { t.velocidad = 0; t.cortado = true; oyente.traspaso(t); if (t.mejorando) t.mejorando = false else Thread.sleep(700L * intentos); continue }
+                if (seguir) { t.velocidad = 0; t.cortado = true; t.causa = i.toString(); oyente.traspaso(t); if (t.mejorando) t.mejorando = false else Thread.sleep(700L * intentos); continue }
                 terminar(t, i); break
             }
         }
@@ -383,7 +383,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
             c.cerrar(); soltar(); val tr = t
             // Un corte a medio camino se perdona unos segundos: el que manda vuelve a llamar solo
             if (tr != null && tr.estado == Estado.PASANDO && tr.canal === c && e is IOException && e !is Alto && !tr.cancelado && e.message?.contains("ENOSPC") != true) {
-                tr.velocidad = 0; tr.cortado = true; oyente.traspaso(tr)
+                tr.velocidad = 0; tr.cortado = true; tr.causa = e.toString(); oyente.traspaso(tr)
                 for (i in 0 until 75) { if (tr.canal !== c || tr.estado != Estado.PASANDO) return; if (tr.cancelado) { terminar(tr, Alto(false)); return }; Thread.sleep(200) }
                 if (tr.canal !== c || tr.estado != Estado.PASANDO) return; tr.cortado = false
             }

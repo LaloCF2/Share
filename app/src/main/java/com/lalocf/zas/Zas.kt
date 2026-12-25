@@ -119,7 +119,7 @@ object Zas {
         misIps = direcciones(); if (nodo.puerto == 0) return
         val visible = ajustes.ven != Ven.NADIE
         val busca = aLaVista || espera.isNotEmpty()
-        vecinos.poner(anunciar = visible, buscar = busca); radio.poner(anunciar = visible, buscar = busca, suave = !aLaVista)
+        vecinos.poner(anunciar = visible, buscar = busca); radio.poner(anunciar = visible, quiere = busca, suave = !aLaVista)
         if (visible && ajustes.siempre || espera.isNotEmpty()) Servicio.encender(ctx) else if (!haySesion()) Servicio.apagar(ctx)
         Mosaico.refrescar(ctx)
     }
@@ -129,7 +129,7 @@ object Zas {
     private val limpieza = object : Runnable {
         override fun run() {
             val t = System.currentTimeMillis()
-            for ((k, e) in equipos.toMap()) if (!e.porQr && !e.porRed && t - e.visto > 25_000) equipos.remove(k)
+            for ((k, e) in equipos.toMap()) if (!e.porQr && !e.porRed && t - e.visto > 25_000 && traspasos.none { it.estado.vivo && it.via == "bluetooth" }) equipos.remove(k)
             ajustes.revisarDiez { refrescar() }; if (aLaVista && ++vuelta % 4 == 1) buscarNimbo()
             // Los que entraron por QR no avisan cuando se van: se les toca la puerta de vez en cuando
             if (vuelta % 3 == 0) for (e in equipos.values.filter { it.porQr && !it.porRed }) if (traspasos.none { it.estado.vivo && it.con.id == e.id }) fondo.execute { if (!nodo.alcanza(e.ips, e.puerto)) principal.post { equipos[e.clave]?.let { if (it.ble == null) equipos.remove(it.clave) else equipos[it.clave] = it.copy(porQr = false) } } }
@@ -397,7 +397,8 @@ object Zas {
         override fun ofertaTerminada(e: Entrante) { principal.post { if (entrante === e) { entrante = null; Avisos.quitarOferta(ctx) } } }
         override fun traspaso(t: Traspaso) { principal.post {
             if (t !in traspasos) { traspasos.add(t); if (traspasos.size > 40) traspasos.removeAt(0) }
-            pulso++
+            pulso++; if (t.cortado) anota("se cortó en ${t.hecho}/${t.total}: ${t.causa}")
+            radio.callada(traspasos.any { it.estado.vivo && it.via == "bluetooth" })
             if (t.estado.vivo) { if (!pulsando) { pulsando = true; candados(true); if (aLaVista) Servicio.encender(ctx); principal.post(pulsar) } }
             else {
                 if (t.estado != Estado.LISTO) android.util.Log.w("Zas", "${t.estado} con ${t.con.nombre}: ${t.error} (${t.causa})")
