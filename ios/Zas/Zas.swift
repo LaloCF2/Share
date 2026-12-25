@@ -65,11 +65,12 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
 
     func activar() {
         if fondo != .invalid { UIApplication.shared.endBackgroundTask(fondo); fondo = .invalid }
-        guard !activo else { return }; activo = true
-        nodo.encender(anunciar: ven != .nadie) {}; vecinos.buscar(); if p.bool(forKey: "bienvenido") { radio.encender(anunciar: ven != .nadie) }
+        // Los permisos de iOS se piden después de explicar para qué son
+        guard p.bool(forKey: "bienvenido") else { return }; if activo { reanunciar(); return }; activo = true
+        nodo.encender(anunciar: ven != .nadie) {}; vecinos.buscar(); radio.encender(anunciar: ven != .nadie)
         limpia = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in Task { @MainActor in self?.limpiar() } }
     }
-    func bienvenido() { p.set(true, forKey: "bienvenido"); radio.encender(anunciar: ven != .nadie); UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
+    func bienvenido() { p.set(true, forKey: "bienvenido"); activar(); UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
     /// iOS duerme las apps que no están en pantalla: se termina lo que esté pasando y luego se apaga todo.
     func pausar() {
         if hayVivos || webAbierta {
@@ -78,7 +79,9 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         } else { dormir() }
     }
     private func dormir() { guard activo else { return }; activo = false; limpia?.invalidate(); vecinos.parar(); radio.apagar(); nodo.apagar(); equipos = equipos.filter { $0.value.porQr } }
+    private func reanunciar() { if ven != .nadie, !nodo.anunciado, !hayVivos, entrante == nil, !webAbierta { nodo.encender(anunciar: true) {} } }
     private func limpiar() {
+        reanunciar()
         equipos = equipos.filter { $0.value.punto != nil || $0.value.porQr || Date().timeIntervalSince($0.value.visto) < 25 }
         if ven == .diez, let d = p.object(forKey: "diez") as? Date, Date() > d { ven = .confianza }
     }

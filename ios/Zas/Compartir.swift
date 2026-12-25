@@ -16,8 +16,8 @@ struct Compartir: View {
             ToolbarItem(placement: .navigationBarLeading) { Menu { Picker("¿Quién te ve?", selection: $z.ven) { ForEach(Ven.allCases) { Text($0.titulo).tag($0) } } } label: { Label("Te ven: \(z.ven.titulo)", systemImage: z.ven == .nadie ? "eye.slash" : z.ven == .confianza ? "person.crop.circle.badge.checkmark" : "eye") } }
             ToolbarItem(placement: .navigationBarTrailing) { Button { Elegir.qr { z.conectar($0) } } label: { Label("Escanear un QR de Zas", systemImage: "qrcode.viewfinder") } }
         }
-        .sheet(item: $detalle) { Detalle(e: $0).environmentObject(z) }
-        .sheet(item: $para) { e in NavigationView { ScrollView { Opciones(para: e) { para = nil }.padding(20) }.navigationTitle("Para \(e.nombre)").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { para = nil } } } }.navigationViewStyle(.stack).environmentObject(z).media() }
+        .sheet(item: $detalle) { Detalle(e: $0).environmentObject(z).tint(.jamaica) }
+        .sheet(item: $para) { e in NavigationView { ScrollView { Opciones(para: e) { para = nil }.padding(20) }.navigationTitle("Para \(e.nombre)").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { para = nil } } } }.navigationViewStyle(.stack).environmentObject(z).tint(.jamaica).media() }
     }
     private var enCurso: [Traspaso] { _ = z.pulso; return Array(z.traspasos.filter { t in if t.estado == .esperando && !t.envia { return false }; if t.estado.vivo { return true }; return Date().timeIntervalSince(t.fin ?? .distantPast) < 9 && !(t.estado == .listo && t.envia) }.suffix(3)) }
 
@@ -33,6 +33,7 @@ struct Compartir: View {
         }.padding(18).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
+    private func uno(_ e: Equipo, _ lado: CGFloat) -> some View { Persona_(e: e, lado: lado) { z.bandeja.isEmpty ? (para = e) : z.enviar(e, z.bandeja) } detalle: { detalle = e }.transition(.scale.combined(with: .opacity)) }
     @ViewBuilder private var personas: some View {
         if lista.isEmpty {
             ZStack { Aros(); VStack(spacing: 6) {
@@ -43,7 +44,8 @@ struct Compartir: View {
                 else if z.radio.apagado { Text("El Bluetooth está apagado").font(.subheadline).foregroundStyle(.orange) }
             }.multilineTextAlignment(.center).padding(.horizontal, 30).padding(.vertical, 12).background(Color(.systemGroupedBackground).opacity(0.85).blur(radius: 14)) }.frame(maxWidth: .infinity).frame(height: 260)
         } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92, maximum: 130), spacing: 8, alignment: .top)], spacing: 18) { ForEach(lista) { e in Persona_(e: e) { z.bandeja.isEmpty ? (para = e) : z.enviar(e, z.bandeja) } detalle: { detalle = e }.transition(.scale.combined(with: .opacity)) } }.padding(.vertical, 6)
+            if lista.count <= 3 { HStack(alignment: .top, spacing: 8) { ForEach(lista) { uno($0, lista.count == 1 ? 116 : 92).frame(maxWidth: 150) } }.frame(maxWidth: .infinity).padding(.vertical, lista.count == 1 ? 22 : 10) }
+            else { LazyVGrid(columns: [GridItem(.adaptive(minimum: 92, maximum: 130), spacing: 8, alignment: .top)], spacing: 18) { ForEach(lista) { uno($0, 76) } }.padding(.vertical, 6) }
         }
     }
 }
@@ -51,12 +53,12 @@ struct Compartir: View {
 extension View { @ViewBuilder func media() -> some View { if #available(iOS 16, *) { presentationDetents([.medium, .large]) } else { self } } }
 
 private struct Persona_: View {
-    @EnvironmentObject var z: Zas; let e: Equipo, tocar: () -> Void, detalle: () -> Void
+    @EnvironmentObject var z: Zas; let e: Equipo, lado: CGFloat, tocar: () -> Void, detalle: () -> Void
     private var t: Traspaso? { _ = z.pulso; return z.traspasos.last { $0.con.id.prefix(12) == e.clave && ($0.estado.vivo || Date().timeIntervalSince($0.fin ?? .distantPast) < 2.6) } }
     var body: some View {
         let t = self.t
         Button(action: tocar) { VStack(spacing: 7) {
-            Circulo(id: e.id, tipo: e.tipo, avance: t?.estado == .pasando ? t?.fraccion : nil, espera: t?.estado == .conectando || t?.estado == .esperando, listo: t?.estado == .listo)
+            Circulo(id: e.id, tipo: e.tipo, avance: t?.estado == .pasando ? t?.fraccion : nil, espera: t?.estado == .conectando || t?.estado == .esperando, listo: t?.estado == .listo, lado: lado)
             Text(e.nombre).font(.footnote.weight(.medium)).lineLimit(2).multilineTextAlignment(.center).foregroundStyle(.primary)
             Text(texto(t)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
         }.frame(maxWidth: .infinity) }.buttonStyle(Hundir())

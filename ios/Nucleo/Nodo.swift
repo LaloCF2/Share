@@ -29,7 +29,9 @@ final class Entrante: Identifiable, @unchecked Sendable {
 final class Nodo: @unchecked Sendable {
     let yo: Llave, tipo: String; var nombre: () -> String; weak var destino: Destino?; weak var oyente: Oyente?
     var web: ((NWConnection, Data) async -> Void)?
-    private var puerta: NWListener?; private(set) var puerto = 0; private let cola = DispatchQueue(label: "zas.puerta")
+    private var puerta: NWListener?; private(set) var puerto = 0
+    /// iOS rechaza el anuncio mientras no se da permiso de red local; así se sabe si hay que volver a intentarlo.
+    private(set) var anunciado = false; private let cola = DispatchQueue(label: "zas.puerta")
     private let l = NSLock(); private var aceptadas: [String: Traspaso] = [:], pases: [String: Int64] = [:]
 
     init(yo: Llave, tipo: String, nombre: @escaping () -> String) { self.yo = yo; self.tipo = tipo; self.nombre = nombre }
@@ -41,7 +43,8 @@ final class Nodo: @unchecked Sendable {
     private func abrir(_ anunciar: Bool, _ p: UInt16, _ listo: @escaping () -> Void) {
         puerta?.stateUpdateHandler = nil; puerta?.cancel(); let par = Red.parametros(); par.allowLocalEndpointReuse = true
         guard let a = try? NWListener(using: par, on: p == 0 ? .any : NWEndpoint.Port(rawValue: p)!) else { if p != 0 { abrir(anunciar, 0, listo) }; return }
-        if anunciar { a.service = servicio() }
+        anunciado = false; if anunciar { a.service = servicio() }
+        a.serviceRegistrationUpdateHandler = { [weak self] c in if case .add = c { self?.anunciado = true } }
         a.newConnectionHandler = { [weak self] c in Task.detached(priority: .userInitiated) { await self?.atender(c) } }
         a.stateUpdateHandler = { [weak self] s in
             switch s {

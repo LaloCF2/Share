@@ -31,8 +31,8 @@ struct Raiz: View {
         .preferredColorScheme(tema == 1 ? .light : tema == 2 ? .dark : nil)
         .overlay(alignment: .top) { Aviso() }
         .overlay { capa }
-        .sheet(isPresented: Binding(get: { z.webAbierta }, set: { if !$0 { z.cerrarWeb() } })) { SinApp().environmentObject(z) }
-        .background(EmptyView().sheet(item: $z.redManual) { RedManualV(red: $0) })
+        .sheet(isPresented: Binding(get: { z.webAbierta }, set: { if !$0 { z.cerrarWeb() } })) { SinApp().environmentObject(z).tint(.jamaica) }
+        .background(EmptyView().sheet(item: $z.redManual) { RedManualV(red: $0).tint(.jamaica) })
         .background(EmptyView().fullScreenCover(isPresented: Binding(get: { !bienvenido }, set: { _ in })) { Bienvenida { bienvenido = true; z.bienvenido() }.environmentObject(z) })
     }
     /// La pregunta de AirDrop: una tarjeta al centro, encima de lo que haya.

@@ -38,7 +38,7 @@ import UniformTypeIdentifiers
             var x = c; if !c.areKeysAvailable([CNContactVCardSerialization.descriptorForRequiredKeys()]) { let m = CNMutableContact(); m.givenName = c.givenName; m.familyName = c.familyName; m.phoneNumbers = c.phoneNumbers; if c.isKeyAvailable(CNContactEmailAddressesKey) { m.emailAddresses = c.emailAddresses }; x = m }
             guard let d = try? CNContactVCardSerialization.data(with: [x]) else { return nil }; let n = CNContactFormatter.string(from: x, style: .fullName) ?? "Contacto"; let u = Elegir.cache(Item.limpiar(n.replacingOccurrences(of: "/", with: " ")) + ".vcf"); try? d.write(to: u); return Fuente.archivo(u, clase: "contacto") }) } }
 
-    static func texto(_ f: @escaping ([Fuente]) -> Void) { mostrar(UIHostingController(rootView: EscribirV { f([Fuente.texto($0)]) })) }
+    static func texto(_ f: @escaping ([Fuente]) -> Void) { mostrar(UIHostingController(rootView: EscribirV { f([Fuente.texto($0)]) }.tint(.jamaica))) }
     static func wifi(_ f: @escaping ([Fuente]) -> Void) { mostrar(UIHostingController(rootView: WifiV { s, p in f([Fuente(item: Item(n: s, c: "wifi", v: String(decoding: json(["s": s, "p": p]), as: UTF8.self)))]) })) }
     static func copiado(_ f: @escaping ([Fuente]) -> Void) { let p = UIPasteboard.general
         if p.hasImages, let i = p.image, let d = i.pngData() { let u = cache("Imagen copiada.png"); try? d.write(to: u); f([Fuente.archivo(u)].compactMap { $0 }) } else if let t = p.string ?? p.url?.absoluteString, !t.isEmpty { f([Fuente.texto(t)]) } else { Zas.yo.aviso = "No hay nada copiado" } }
