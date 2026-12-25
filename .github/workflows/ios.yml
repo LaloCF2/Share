@@ -6,7 +6,9 @@ permissions: { contents: write }
 concurrency: { group: 'ipa-${{ github.ref }}', cancel-in-progress: true }
 jobs:
   ipa:
-    runs-on: macos-26
+    # Las Mac de GitHub a veces se saturan: se piden dos y sirve la que toque
+    strategy: { fail-fast: false, matrix: { mac: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +28,7 @@ jobs:
           ls $A $A/PlugIns; ldid -S $A/PlugIns/ZasCompartir.appex/ZasCompartir; ldid -Sios/permisos.plist $A/Zas; ldid -e $A/Zas | grep -c Hotspot
           (cd /tmp/ipa && zip -qry9 "$GITHUB_WORKSPACE/salida/Zas.ipa" Payload); ls -la salida
       - uses: actions/upload-artifact@v4
-        with: { name: Zas-ipa, path: salida/Zas.ipa }
+        with: { name: 'Zas-ipa-${{ matrix.mac }}', path: salida/Zas.ipa }
       - name: Probar en el simulador contra otro Zas
         run: |
           set +e; SOLO_MOTOR=1 gradle -q :core:compa || exit 1; J="java -jar $PWD/core/build/libs/zas-compa.jar"
@@ -55,4 +57,4 @@ jobs:
         run: |
           mkdir -p /tmp/c && cd /tmp/c && for f in /tmp/capturas-ios/*.png; do [ -f "$f" ] && sips -Z 1100 -s format jpeg -s formatOptions 75 "$f" --out "$(basename "${f%.png}").jpg" >/dev/null; done
           ls | head -1 | grep -q . || exit 0
-          git init -q . && git checkout -qb x && git add -A && git -c user.name=CI -c user.email=ci@users.noreply.github.com commit -qm "Capturas de iPhone" && git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" x:capturas-ios
+          git init -q . && git checkout -qb x && git add -A && git -c user.name=CI -c user.email=ci@users.noreply.github.com commit -qm "Capturas de iPhone" && git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" x:capturas-ios-${{ matrix.mac }}
