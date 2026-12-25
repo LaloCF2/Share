@@ -2,7 +2,6 @@ package com.lalocf.zas.ui
 
 import android.content.Intent
 import android.net.Uri
-import android.text.format.DateUtils
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -37,7 +36,7 @@ import com.lalocf.zas.core.*
                 Row(Modifier.clickable { if (r.items.size == 1 && !r.envia && r.listo) Acciones.abrir(c, r.items[0], r.lugares[0]) else abierto = if (ab) null else k }.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     val i = r.items.firstOrNull(); Mini(r.lugares[0] ?: k, i?.c ?: "archivo", Modifier.size(56.dp).clip(RoundedCornerShape(18.dp))) { r.lugares[0]?.let { Miniaturas.de(c, Acciones.uri(c, it), i?.c ?: "") } }
                     Column(Modifier.weight(1f)) { Text(if (i != null && r.items.size == 1 && i.c in setOf("texto", "enlace")) i.v ?: "" else resumen(r.items), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text((if (r.envia) "A " else "De ") + r.con + ", " + DateUtils.getRelativeTimeSpanString(r.cuando, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                        Text((if (r.envia) "A " else "De ") + r.con + ", " + hace(r.cuando), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                         if (!r.listo) Text(when (r.estado) { Estado.RECHAZADO -> "No lo aceptó"; Estado.CANCELADO -> "Cancelado"; else -> "Se cortó" }, style = MaterialTheme.typography.bodyMedium, color = cs.error) }
                     IconButton({ abierto = if (ab) null else k }) { Icon(if (ab) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (ab) "Cerrar" else "Ver más") }
                 }

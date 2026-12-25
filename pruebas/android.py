@@ -62,6 +62,8 @@ try:
     B = f'http://127.0.0.1:49900/{k}/'; ver('la página abre', 'Zas' in urllib.request.urlopen(B, timeout=8).read().decode())
     urllib.request.urlopen(urllib.request.Request(B + 'subir?n=desde%20navegador.txt', b'hola', {'X-Zas': '1'}), timeout=8).read(); time.sleep(1); ver('el navegador sube', 'navegador' in adb('ls /sdcard/Download/Zas'))
 except Exception as e: ver('modo sin app', False, f'{u} {e}')
+# Red directa: en el emulador puede no haber, así que solo se informa
+toca('No compartimos Wi-Fi'); r = d(textContains='Que entre a esta red').wait(timeout=45); print('red directa:', d(textContains='Contraseña ').info['text'].replace('\n', ' ') if r else 'no disponible aquí'); foto('red-directa')
 d.press('back'); time.sleep(1); toca('Historial'); time.sleep(1); foto('historial'); toca('Ajustes'); foto('ajustes')
 adb('cmd uimode night yes'); toca('Compartir'); foto('oscuro'); toca('Compu de prueba'); time.sleep(1); foto('oscuro-elegir'); d.press('back'); toca('Ajustes'); foto('oscuro-ajustes'); toca('Compartir')
 adb('wm size 1600x2560'); adb('wm density 240'); time.sleep(3); adb('settings put system accelerometer_rotation 0'); adb('settings put system user_rotation 1'); time.sleep(3); foto('tablet'); adb('wm size reset'); adb('wm density reset')

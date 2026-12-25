@@ -1,6 +1,7 @@
 package com.lalocf.zas.ui
 
 import android.os.Build
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,7 +26,6 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,11 +49,12 @@ fun petalos(id: String) = intArrayOf(8, 5, 6, 10, 4, 7)[(semilla(id) / 7) % 6]
 @Composable fun esOscuro() = when (Zas.ajustes.tema) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
 
 @Composable fun Tema(contenido: @Composable () -> Unit) {
-    val osc = esOscuro(); val c = LocalContext.current; val v = LocalView.current
+    val osc = esOscuro(); val c = LocalContext.current
     val col = if (Zas.ajustes.coloresSistema && Build.VERSION.SDK_INT >= 31) (if (osc) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c))
     else if (osc) darkColorScheme(primary = Color(0xFFFF5C7C), onPrimary = Color(0xFF2A0009), primaryContainer = Color(0xFF4A0A1C), onPrimaryContainer = Color(0xFFFFD9DF), background = Color.Black, onBackground = Color(0xFFF3F3F8), surface = Color(0xFF17171C), onSurface = Color(0xFFF3F3F8), surfaceVariant = Color(0xFF26262E), onSurfaceVariant = Color(0xFFA9AAB8), surfaceContainer = Color(0xFF17171C), surfaceContainerLow = Color(0xFF1B1B21), surfaceContainerHigh = Color(0xFF26262E), surfaceContainerHighest = Color(0xFF30303A), outline = Color(0xFF4B4C58), outlineVariant = Color(0xFF2C2D36), secondaryContainer = Color(0xFF3A1822), onSecondaryContainer = Color(0xFFFFD9DF))
     else lightColorScheme(primary = Color(0xFFD3224C), onPrimary = Color.White, primaryContainer = Color(0xFFFFDDE3), onPrimaryContainer = Color(0xFF5C0A20), background = Color(0xFFF4F5FA), onBackground = Color(0xFF17171D), surface = Color.White, onSurface = Color(0xFF17171D), surfaceVariant = Color(0xFFECEDF4), onSurfaceVariant = Color(0xFF5E5F6C), surfaceContainer = Color.White, surfaceContainerLow = Color.White, surfaceContainerHigh = Color(0xFFECEDF4), surfaceContainerHighest = Color(0xFFE2E3EC), outline = Color(0xFFB6B7C4), outlineVariant = Color(0xFFE2E3EC), secondaryContainer = Color(0xFFFFE6EA), onSecondaryContainer = Color(0xFF5C0A20))
-    SideEffect { (c as? android.app.Activity)?.window?.let { w -> androidx.core.view.WindowCompat.getInsetsController(w, v).run { isAppearanceLightStatusBars = !osc; isAppearanceLightNavigationBars = !osc } } }
+    // Las barras del sistema siguen al tema de Zas, también cuando cambia con la app abierta
+    LaunchedEffect(osc) { (c as? androidx.activity.ComponentActivity)?.let { a -> val e = if (osc) androidx.activity.SystemBarStyle.dark(0) else androidx.activity.SystemBarStyle.light(0, 0); a.enableEdgeToEdge(e, e); if (Build.VERSION.SDK_INT >= 29) a.window.isNavigationBarContrastEnforced = false } }
     val b = Typography()
     MaterialTheme(col, typography = b.copy(
         displaySmall = TextStyle(fontSize = 38.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp),
@@ -149,3 +150,6 @@ fun iconoClase(c: String): ImageVector = when (c) { "foto" -> Icons.Rounded.Imag
 }
 
 fun cuanto(s: Long) = when { s < 0 -> ""; s < 60 -> "faltan $s s"; s < 3600 -> "faltan ${s / 60} min"; else -> "faltan ${s / 3600} h ${s % 3600 / 60} min" }
+
+fun hace(t: Long): String { val m = (System.currentTimeMillis() - t) / 60_000
+    return when { m < 1 -> "hace un momento"; m < 60 -> "hace $m min"; m < 1440 -> "hace ${m / 60} h"; m < 2880 -> "ayer"; else -> java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale("es")).format(java.util.Date(t)) } }
