@@ -51,6 +51,16 @@ try:
         for i in range(6): sh(f'adb -s {s} shell cmd wifi forget-network {i}')
     time.sleep(25); print([sh(f'adb -s {s} shell cmd wifi status')[:160] for s in S])
     ver('se encuentran por Bluetooth', a(text='Por Bluetooth').wait(timeout=90) and b(text='Por Bluetooth').wait(timeout=90)); manda('Hola sin Wi-Fi', True)
+    # Un iPhone que manda sin Wi-Fi en común: su parte la hace una app aparte, con los mismos pasos de Zas.swift
+    a.app_stop('com.lalocf.zas'); time.sleep(3); print(sh('adb -s emulator-5554 install -g -r pruebas/finge/build/outputs/apk/debug/finge-debug.apk')); a.app_start('com.lalocf.finge')
+    ok = b(textContains='iPhone de mentira quiere').wait(timeout=70); ver('iPhone de mentira: llega la pregunta', ok)
+    if ok:
+        b(text='Aceptar').click(); fin = time.time() + 100; r = ''
+        while time.time() < fin and 'BIEN' not in r and 'FALLA' not in r:
+            for x in ('CONNECT', 'Connect'):
+                if a(text=x).exists: a(text=x).click()
+            time.sleep(1); r = sh('adb -s emulator-5554 logcat -d -s FINGE')
+        ver('iPhone de mentira: entra a la red del Android y manda', 'BIEN' in r); print(r[-1500:]); ver('no pregunta dos veces y llega', b(textContains='Llegó de iPhone').wait(timeout=5))
     for s in S:
         r = sh(f'adb -s {s} logcat -d -b crash'); print(s, sh(f"adb -s {s} logcat -d | grep -E ' (Zas|BluetoothGatt|BtGatt.GattService|BtGatt.ContextMap) *:|DIRECT-Zs|p2p.*(fail|error)' | tail -45")[-6000:] if mal else '')
         if 'com.lalocf.zas' in r: mal.append('se cerró'); print(r[-2500:])
