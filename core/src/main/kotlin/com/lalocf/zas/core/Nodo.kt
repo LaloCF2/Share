@@ -87,9 +87,14 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
     fun alcanza(ips: List<String>, puerto: Int, fabrica: SocketFactory? = null) = try { marcar(ips, puerto, fabrica, 1500).close(); true } catch (_: IOException) { false }
 
     private fun conectar(ips: List<String>, puerto: Int, id: String?, fabrica: SocketFactory?): Canal {
-        val s = marcar(ips, puerto, fabrica, 4000)
-        try { preparar(s); val c = Canal.cliente(s, yo); if (id != null && c.idOtro != id) throw IOException("no es el aparato que se buscaba"); return c }
-        catch (e: IOException) { s.close(); throw e }
+        // Dos redes distintas pueden repetir la misma dirección: si contesta otro aparato, se prueban las que faltan
+        val faltan = ips.distinct().toMutableList(); var ultimo = IOException("no contesta")
+        while (faltan.isNotEmpty()) {
+            val s = marcar(faltan, puerto, fabrica, 4000); val ip = (s.remoteSocketAddress as InetSocketAddress).address.hostAddress
+            try { preparar(s); val c = Canal.cliente(s, yo); if (id != null && c.idOtro != id) throw IOException("no es el aparato que se buscaba"); return c }
+            catch (e: IOException) { s.close(); ultimo = e; if (!faltan.removeAll { it == ip }) break }
+        }
+        throw ultimo
     }
 
     /** Pregunta quién es (para el QR). */

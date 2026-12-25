@@ -75,6 +75,12 @@ fun main() {
     t = a.n.enviar(nadie, listOf(FuenteArchivo(ex)), null) { vuelta.get(10, TimeUnit.SECONDS) }; b.regla = { null }
     Thread { b.n.unirse("127.0.0.1", a.n.puerto, a.n.yo.id, tok, ex.length(), null) }.start(); t.espera(); ver("puente de regreso, aceptado una sola vez", t.estado == Estado.LISTO && b.llegan.isEmpty(), t.error); b.regla = { true }
 
+    // Otra red con la misma dirección: primero contesta un desconocido, pero se llega al que se buscaba
+    run { val c3 = Aparato("Caro", File(base, "c")); val p = ServerSocket(0).use { it.localPort }
+        fun pasa(ip: String, a: Int, espera: Long) = Thread { val s = ServerSocket(p, 5, InetAddress.getByName(ip)); while (true) { val x = s.accept(); Thread { Thread.sleep(espera); val y = Socket("127.0.0.1", a); Thread { try { y.getInputStream().copyTo(x.getOutputStream()) } catch (_: Exception) {}; x.close() }.start(); try { x.getInputStream().copyTo(y.getOutputStream()) } catch (_: Exception) {}; y.close() }.start() } }.apply { isDaemon = true }.start()
+        pasa("127.0.0.2", c3.n.puerto, 0); pasa("127.0.0.3", b.n.puerto, 0); Thread.sleep(200)
+        repeat(4) { k -> t = a.n.enviar(nadie, listOf(FuenteArchivo(ex)), null, a.n.directo(listOf("127.0.0.2", "127.0.0.3"), p, b.n.yo.id)).espera(); if (k == 3 || t.estado != Estado.LISTO) ver("misma dirección en otra red", t.estado == Estado.LISTO && t.con.nombre == "Beto" && c3.recibidos().isEmpty(), t.error) } }
+
     // Alguien alterando los datos en el camino
     run { val s = ServerSocket(0); Thread { val x = s.accept(); val y = Socket("127.0.0.1", b.n.puerto); Thread { try { y.getInputStream().copyTo(x.getOutputStream()) } catch (_: Exception) {} }.start(); try { var n = 0L; val z = ByteArray(8192); while (true) { val k = x.getInputStream().read(z); if (k < 0) break; if (n < 200_000 && n + k >= 200_000) z[0] = (z[0] + 1).toByte(); n += k; y.getOutputStream().write(z, 0, k) } } catch (_: Exception) {} }.start()
         val o = arch("alterado.bin", 3_000_000); t = a.n.enviar(nadie, listOf(FuenteArchivo(o)), null, a.n.directo(L, s.localPort, null)); Thread.sleep(3000); ver("datos alterados no pasan", !File(b.dir, "alterado.bin").exists()); a.n.cancelar(t) }

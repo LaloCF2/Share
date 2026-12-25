@@ -82,7 +82,13 @@ final class Nodo: @unchecked Sendable {
 
     /// Conecta por el primer camino que conteste y comprueba que sea quien se busca.
     func llamar(_ e: [NWEndpoint], id: String?, limite: Double = 2.5) async throws -> Canal {
-        let n = try await Red.conectar(e, limite: limite); let una = UnaVez()
+        // Dos redes distintas pueden repetir la misma dirección: si contesta otro aparato, se prueba la siguiente
+        var ultimo: Error = Falla.red("no contesta")
+        for x in e { do { return try await uno(x, id, limite) } catch { ultimo = error } }
+        throw ultimo
+    }
+    private func uno(_ e: NWEndpoint, _ id: String?, _ limite: Double) async throws -> Canal {
+        let n = try await Red.conectar([e], limite: limite); let una = UnaVez()
         DispatchQueue.global().asyncAfter(deadline: .now() + 10) { if una.va() { n.cancel() } }
         do { let c = try await Canal.cliente(n, yo); _ = una.va(); if let i = id, c.idOtro != i { throw Falla.red("no es el aparato que se buscaba") }; return c } catch { _ = una.va(); n.cancel(); throw error }
     }
