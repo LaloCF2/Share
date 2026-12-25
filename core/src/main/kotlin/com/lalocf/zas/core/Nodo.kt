@@ -176,7 +176,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
     private fun listo(c: Canal, t: Traspaso) { t.hecho = t.total; t.estado = Estado.LISTO; t.fin = System.currentTimeMillis(); oyente.traspaso(t); c.cerrar() }
 
     private fun terminar(t: Traspaso, e: IOException) {
-        t.fin = System.currentTimeMillis()
+        t.fin = System.currentTimeMillis(); t.causa = e.toString() + (e.cause?.let { " <- $it" } ?: "")
         t.estado = when { t.cancelado || e is Alto -> Estado.CANCELADO; e is Rechazo -> Estado.RECHAZADO; else -> Estado.ERROR }
         t.error = when {
             e is Alto && e.porElOtro && !t.cancelado -> "${t.con.nombre} lo canceló"

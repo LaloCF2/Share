@@ -169,7 +169,7 @@ class Radio(private val c: Context) {
 class EnlaceBle(c: Context, d: BluetoothDevice) : Closeable {
     private val ev = LinkedBlockingQueue<Pair<String, Any?>>()
     private val g: BluetoothGatt = d.connectGatt(c, false, object : BluetoothGattCallback() {
-        override fun onConnectionStateChange(g: BluetoothGatt, st: Int, n: Int) { ev.add((if (n == BluetoothProfile.STATE_CONNECTED && st == 0) "con" else "fuera") to st) }
+        override fun onConnectionStateChange(g: BluetoothGatt, st: Int, n: Int) { android.util.Log.i("Zas", "gatt estado=$st nuevo=$n"); ev.add((if (n == BluetoothProfile.STATE_CONNECTED && st == 0) "con" else "fuera") to st) }
         override fun onMtuChanged(g: BluetoothGatt, m: Int, st: Int) { ev.add("mtu" to m) }
         override fun onServicesDiscovered(g: BluetoothGatt, st: Int) { ev.add("serv" to st) }
         override fun onCharacteristicRead(g: BluetoothGatt, ch: BluetoothGattCharacteristic, st: Int) { ev.add("lee" to (if (st == 0) ch.value else null)) }
@@ -185,7 +185,7 @@ class EnlaceBle(c: Context, d: BluetoothDevice) : Closeable {
     }
     private fun esperar(q: String, seg: Long): Any? {
         val fin = System.nanoTime() + seg * 1_000_000_000
-        while (true) { val e = ev.poll(maxOf(1, (fin - System.nanoTime()) / 1_000_000), TimeUnit.MILLISECONDS) ?: throw IOException("Bluetooth no contestó"); if (e.first == q) return e.second; if (e.first == "fuera") throw IOException("se cortó el Bluetooth") }
+        while (true) { val e = ev.poll(maxOf(1, (fin - System.nanoTime()) / 1_000_000), TimeUnit.MILLISECONDS) ?: throw IOException("Bluetooth no contestó ($q)"); if (e.first == q) return e.second; if (e.first == "fuera") throw IOException("se cortó el Bluetooth") }
     }
     private fun leer(u: UUID): Map<String, Any?> {
         val ch = sv.getCharacteristic(u) ?: throw IOException("no es Zas"); if (!g.readCharacteristic(ch)) throw IOException("no se pudo leer")

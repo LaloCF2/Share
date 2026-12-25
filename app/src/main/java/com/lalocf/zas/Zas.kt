@@ -149,10 +149,10 @@ object Zas {
         val dev = e.ble ?: throw IOException("no contesta")
         // No están en la misma red: por Bluetooth se ponen de acuerdo y este teléfono arma una red directa
         EnlaceBle(ctx, dev).use { b ->
-            val f = b.leerFicha(); val ips = f.textos("a"); val p = f.n("p").toInt()
+            android.util.Log.i("Zas", "Bluetooth conectado con ${e.nombre}"); val f = b.leerFicha(); val ips = f.textos("a"); val p = f.n("p").toInt()
             if (ips.isNotEmpty() && ips.any { x -> x !in e.ips } && nodo.alcanza(ips, p)) return nodo.directo(ips, p, f.s("i"))(t)
             val red = try { Puente.crear(ctx) } catch (x: IOException) { throw Nodo.PuenteRoto(x.message ?: "No se pudo crear la red directa") }
-            val tok = codigo(8); val llamada = nodo.esperarLlamada(tok)
+            android.util.Log.i("Zas", "red directa lista: ${red.ssid} ${red.banda}"); val tok = codigo(8); val llamada = nodo.esperarLlamada(tok)
             try {
                 b.escribir(Json.texto(mapOf("t" to "unete", "s" to red.ssid, "c" to red.clave, "h" to red.ip, "p" to nodo.puerto, "k" to tok, "i" to nodo.yo.id, "n" to ajustes.nombre.take(30), "q" to que.take(40), "b" to bytes)))
                 t.estado = Estado.ESPERANDO; oyente.traspaso(t)
@@ -224,6 +224,7 @@ object Zas {
             pulso++
             if (t.estado.vivo) { if (!pulsando) { pulsando = true; candados(true); if (aLaVista) Servicio.encender(ctx); principal.post(pulsar) } }
             else {
+                if (t.estado != Estado.LISTO) android.util.Log.w("Zas", "${t.estado} con ${t.con.nombre}: ${t.error} (${t.causa})")
                 if (t.inicio > 0 || t.envia) anotar(t)
                 if (t.estado == Estado.LISTO && !t.envia) { Avisos.llego(ctx, t); if (t.items.size == 1 && t.items[0].c in setOf("texto", "enlace") && ajustes.copiar) Acciones.copiar(ctx, t.items[0].v ?: "") }
             }

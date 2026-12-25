@@ -43,6 +43,6 @@ for s in S:
 time.sleep(25); print([sh(f'adb -s {s} shell cmd wifi status')[:160] for s in S])
 ver('se encuentran por Bluetooth', a(text='Por Bluetooth').wait(timeout=90) and b(text='Por Bluetooth').wait(timeout=90)); manda('Hola sin Wi-Fi', True)
 for s in S:
-    r = sh(f'adb -s {s} logcat -d -b crash'); print(s, sh(f"adb -s {s} logcat -d | grep -iE 'WifiP2p(Service|Native)|p2p.*(fail|error)|SupplicantP2p|WifiConnectivity.*Zs' | tail -12")[-1800:] if mal else '')
+    r = sh(f'adb -s {s} logcat -d -b crash'); print(s, sh(f"adb -s {s} logcat -d | grep -E ' (Zas|BluetoothGatt|BtGatt.GattService|BtGatt.ContextMap) *:|DIRECT-Zs|p2p.*(fail|error)' | tail -45")[-6000:] if mal else '')
     if 'com.lalocf.zas' in r: mal.append('se cerró'); print(r[-2500:])
 sh('adb -s emulator-5556 emu kill'); sys.exit(bool(mal))

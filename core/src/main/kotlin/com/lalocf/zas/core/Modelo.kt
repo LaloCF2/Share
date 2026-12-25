@@ -51,6 +51,8 @@ class Traspaso(val x: String, val envia: Boolean, @Volatile var con: Persona, va
     @Volatile var actual = 0
     @Volatile var estado = Estado.CONECTANDO
     @Volatile var error: String? = null
+    /** La causa técnica, para el registro. */
+    @Volatile var causa: String? = null
     @Volatile var pin: String? = null
     @Volatile var velocidad = 0L
     @Volatile var inicio = 0L
