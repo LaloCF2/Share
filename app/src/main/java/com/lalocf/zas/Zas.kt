@@ -110,7 +110,7 @@ object Zas {
             android.content.IntentFilter().apply { addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED); addAction(WifiManager.WIFI_STATE_CHANGED_ACTION) }, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
         principal.post(limpieza)
     }
-    private val cambioRed = Runnable { misIps = direcciones(); equipos.toMap().forEach { (k, e) -> if (e.ble == null && e.porRed) equipos.remove(k) else if (e.porQr && e.ble != null && !mismaRed(e.ips)) equipos[k] = e.copy(porQr = false, porRed = false) }; vecinos.reiniciar(); radio.cambioFicha() }
+    private val cambioRed = Runnable { misIps = direcciones(); equipos.toMap().forEach { (k, e) -> if (e.ble == null && e.porRed) equipos.remove(k) else if (e.ble != null && (e.porQr || e.porRed) && !mismaRed(e.ips)) equipos[k] = e.copy(porQr = false, porRed = false) }; vecinos.reiniciar(); radio.cambioFicha() }
 
     private val cambioRadio = Runnable { for ((k, e) in equipos.toMap()) if (e.ble != null && ctx.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.isEnabled != true) equipos[k] = e.copy(ble = null); refrescar() }
 
@@ -398,7 +398,7 @@ object Zas {
         override fun traspaso(t: Traspaso) { principal.post {
             if (t !in traspasos) { traspasos.add(t); if (traspasos.size > 40) traspasos.removeAt(0) }
             pulso++; if (t.cortado) anota("se cortó en ${t.hecho}/${t.total}: ${t.causa}")
-            radio.callada(traspasos.any { it.estado.vivo && it.via == "bluetooth" })
+            radio.callada(traspasos.any { it.estado == Estado.PASANDO && it.via == "bluetooth" && !it.cortado })
             if (t.estado.vivo) { if (!pulsando) { pulsando = true; candados(true); if (aLaVista) Servicio.encender(ctx); principal.post(pulsar) } }
             else {
                 if (t.estado != Estado.LISTO) android.util.Log.w("Zas", "${t.estado} con ${t.con.nombre}: ${t.error} (${t.causa})")

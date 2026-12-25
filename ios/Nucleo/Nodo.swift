@@ -146,14 +146,15 @@ final class Nodo: @unchecked Sendable {
     func enviar(a: Persona, _ f: [Fuente], mini: String?, abrir: @escaping (Traspaso) async throws -> Canal) -> Traspaso {
         let t = Traspaso(x: azar(8).hex, envia: true, con: a, items: f.map(\.item), mini: mini); oyente?.cambio(t)
         Task.detached(priority: .userInitiated) { [self] in
-            var intentos = 0
+            var intentos = 0, llevaba: Int64 = 0
             while true {
                 do {
                     let c = try await abrir(t); t.canal = c; if t.cancelado { c.cerrar(); throw Falla.alto(porElOtro: false) }
                     c.limite(15); t.via = c.via; t.cortado = false; let h: Obj; if let y = c.hola { h = y } else { h = try await saludar(c, nil) }; let p = persona(c, h); await MainActor.run { t.con = p; self.oyente?.cambio(t) }
                     try await mandar(c, t, f); return
                 } catch {
-                    t.canal?.cerrar(); let mejora = t.mejorando; t.mejorando = false; var seguir = t.inicio != nil && !t.cancelado && (mejora || intentos < 5)
+                    t.canal?.cerrar(); if t.hecho > llevaba { llevaba = t.hecho; intentos = 0 } // si avanzó algo, vale la pena seguir insistiendo
+                    let mejora = t.mejorando; t.mejorando = false; var seguir = t.inicio != nil && !t.cancelado && (mejora || intentos < 5)
                     if let x = error as? Falla { switch x { case .alto, .fuente, .rechazo: seguir = false; default: break } }
                     if seguir { t.velocidad = 0; t.cortado = true; if mejora { continue }; intentos += 1; try? await Task.sleep(nanoseconds: UInt64(intentos) * 700_000_000); continue }
                     await terminar(t, error); return
@@ -219,7 +220,7 @@ final class Nodo: @unchecked Sendable {
                     let b = (try? h.read(upToCount: Int(min(Int64(c.trozo), x.item.s - p)))) ?? Data()
                     if b.isEmpty { try? await c.mandar(["t": "alto"]); throw Falla.fuente(x.item.corto + " cambió mientras se mandaba") }
                     try await c.mandar("D", b); p += Int64(b.count)
-                    if conAcuse { enviados += Int64(b.count); let v = t.hecho, d = Date(); while enviados - t.hecho > 96_000 && !t.cancelado && !t.quieto { if t.canal !== c { throw Falla.red("se cortó") }; if t.hecho == v && Date().timeIntervalSince(d) > 45 { throw Falla.red("no avanza") }; try await Task.sleep(nanoseconds: 4_000_000); if c.cerrado { throw Falla.red("se cortó") } } }
+                    if conAcuse { enviados += Int64(b.count); let v = t.hecho, d = Date(); while enviados - t.hecho > 96_000 && !t.cancelado && !t.quieto { if t.canal !== c { throw Falla.red("se cortó") }; if t.hecho == v && Date().timeIntervalSince(d) > 15 { throw Falla.red("no avanza") }; try await Task.sleep(nanoseconds: 4_000_000); if c.cerrado { throw Falla.red("se cortó") } } }
                     else { t.hecho += Int64(b.count); t.medir() }
                     if t.cancelado { try? await c.mandar(["t": "alto"]); throw Falla.alto(porElOtro: false) }
                 }
@@ -326,14 +327,15 @@ final class Nodo: @unchecked Sendable {
             t.pausaOtro = false; if t.pausaMia && c.version >= 2 { try await c.mandar(["t": "pausa"]) }
             func mensaje() async throws -> Obj { while true { let m: Obj; if let p = primero { primero = nil; m = try await p.value } else { m = try await c.leerJson() }; if await pausas(t, m.s("t")) { c.limite(45); continue }; return m } }
 
+            let calma: Double = c.con is Tubo ? 18 : 45
             for (i, x) in items.enumerated() where !x.enOferta {
-                c.limite(45)
+                c.limite(calma)
                 if desde[i] == x.s && x.s > 0 { if ya[i] == nil { let u = try await des.terminar(q.id, x, t.x, i); await MainActor.run { t.lugares[i] = u } }; continue }
                 let m = try await mensaje(); guard m.s("t") == "item", m.n("i") == Int64(i), m.n("desde") == desde[i] else { throw Falla.red("orden inesperado") }
                 let acusa = c.con is Tubo && c.version >= 3; var dicho = t.hecho
                 var p = desde[i]; let f = try des.abrir(q.id, x, p); defer { try? f.close() }
                 while p < x.s {
-                    c.limite(45); let (tipo, d) = try await c.leer()
+                    c.limite(calma); let (tipo, d) = try await c.leer()
                     if tipo != "D" { let q = objeto(Data(d))?.s("t"); if q == "alto" { throw Falla.alto(porElOtro: true) }; if await pausas(t, q) { continue }; throw Falla.red("se esperaban datos") }
                     guard p + Int64(d.count) <= x.s else { throw Falla.red("datos de más") }
                     try f.write(contentsOf: d); p += Int64(d.count); t.hecho += Int64(d.count); t.medir()
@@ -352,7 +354,7 @@ final class Nodo: @unchecked Sendable {
             var perdona = !((error as NSError).code == NSFileWriteOutOfSpaceError); if let x = error as? Falla { switch x { case .red: break; default: perdona = false } }
             if perdona, let t = tr, t.canal === c, t.inicio != nil, await MainActor.run(body: { t.estado == .pasando }), !t.cancelado {
                 t.velocidad = 0; t.cortado = true; await MainActor.run { oyente?.cambio(t) }
-                for _ in 0..<75 where t.canal === c && !t.cancelado { try? await Task.sleep(nanoseconds: 200_000_000) }
+                for _ in 0..<(c.con is Tubo ? 300 : 75) where t.canal === c && !t.cancelado { try? await Task.sleep(nanoseconds: 200_000_000) }
                 if t.canal !== c { return }; t.cortado = false
             }
             if let t = tr, t.canal === c, await MainActor.run(body: { t.estado != .listo && t.estado.vivo && t.inicio != nil }) { await terminar(t, (error as NSError).code == NSFileWriteOutOfSpaceError ? Falla.puente("Se acabó el espacio") : error) }

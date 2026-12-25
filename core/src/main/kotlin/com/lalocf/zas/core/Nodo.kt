@@ -175,13 +175,13 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
     fun enviar(a: Persona, fuentes: List<Fuente>, mini: String?, llamar: (Traspaso) -> Canal): Traspaso {
         val t = Traspaso(codigo(8), true, a, fuentes.map { it.item }, mini); oyente.traspaso(t)
         hilos.execute {
-            var intentos = 0
+            var intentos = 0; var llevaba = 0L
             while (true) try {
                 val c = llamar(t); t.canal = c; t.via = c.via; t.cortado = false
                 if (t.cancelado) { c.cerrar(); throw Alto(false) }
                 mandar(c, t, fuentes); break
             } catch (e: Exception) {
-                t.canal?.cerrar()
+                t.canal?.cerrar(); if (t.hecho > llevaba) { llevaba = t.hecho; intentos = 0 } // si avanzó algo, vale la pena seguir insistiendo
                 val i = e as? IOException ?: IOException(e.message ?: e.toString())
                 val seguir = t.estado == Estado.PASANDO && !t.cancelado && i !is Alto && i !is FuenteRota && (t.mejorando || intentos++ < 5)
                 if (seguir) { t.velocidad = 0; t.cortado = true; t.causa = i.toString(); oyente.traspaso(t); if (t.mejorando) t.mejorando = false else Thread.sleep(700L * intentos); continue }
@@ -236,7 +236,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
                         while (n < quiero) { val k = try { en.read(b, 1 + n, quiero - n) } catch (x: IOException) { -1 }; if (k <= 0) break; n += k }
                         if (n < quiero) { c.json("t" to "alto"); throw FuenteRota("${it.n.substringAfterLast('/')} cambió mientras se mandaba") }
                         c.mandar('D', b, n); p += n
-                        if (conAcuse) { enviados += n; val v = t.hecho; val lim = System.nanoTime() + 45_000_000_000; while (enviados - t.hecho > VENTANA && !t.cancelado && !t.pausado) { if (c.cerrado) throw IOException("cerrado"); if (t.hecho == v && System.nanoTime() > lim) throw IOException("no avanza"); Thread.sleep(4) } }
+                        if (conAcuse) { enviados += n; val v = t.hecho; val lim = System.nanoTime() + 15_000_000_000; while (enviados - t.hecho > VENTANA && !t.cancelado && !t.pausado) { if (c.cerrado) throw IOException("cerrado"); if (t.hecho == v && System.nanoTime() > lim) throw IOException("no avanza"); Thread.sleep(4) } }
                         else { t.hecho += n; t.medir() }
                         if (t.cancelado) { c.json("t" to "alto"); throw Alto(false) }
                     }
@@ -353,7 +353,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
             val desde = items.mapIndexed { i, x -> if (x.enOferta) 0L else if (tr.lugares.containsKey(i)) x.s else destino.avance(quien.id, x).coerceIn(0, x.s) }
             tr.estado = Estado.PASANDO; if (tr.inicio == 0L) tr.inicio = System.currentTimeMillis()
             tr.error = null; tr.hecho = desde.sum(); oyente.traspaso(tr)
-            c.json("t" to "si", "desde" to desde); c.socket.soTimeout = 45_000; tr.pausaOtro = false; if (tr.pausaMia && c.version >= 2) c.json("t" to "pausa")
+            c.json("t" to "si", "desde" to desde); c.socket.soTimeout = if (c.socket is Tubo) 18_000 else 45_000; tr.pausaOtro = false; if (tr.pausaMia && c.version >= 2) c.json("t" to "pausa")
             fun mensaje(): Map<String, Any?> { while (true) { val m = c.leerJson(); if (!pausas(tr, m.s("t"))) return m } }
 
             for ((i, it) in items.withIndex()) {
@@ -384,7 +384,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
             // Un corte a medio camino se perdona unos segundos: el que manda vuelve a llamar solo
             if (tr != null && tr.estado == Estado.PASANDO && tr.canal === c && e is IOException && e !is Alto && !tr.cancelado && e.message?.contains("ENOSPC") != true) {
                 tr.velocidad = 0; tr.cortado = true; tr.causa = e.toString(); oyente.traspaso(tr)
-                for (i in 0 until 75) { if (tr.canal !== c || tr.estado != Estado.PASANDO) return; if (tr.cancelado) { terminar(tr, Alto(false)); return }; Thread.sleep(200) }
+                for (i in 0 until if (c.socket is Tubo) 300 else 75) { if (tr.canal !== c || tr.estado != Estado.PASANDO) return; if (tr.cancelado) { terminar(tr, Alto(false)); return }; Thread.sleep(200) }
                 if (tr.canal !== c || tr.estado != Estado.PASANDO) return; tr.cortado = false
             }
             if (tr != null && tr.estado != Estado.LISTO && tr.canal === c) {

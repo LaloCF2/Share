@@ -323,7 +323,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
 
     // MARK: Avisos del motor
 
-    private var porBluetooth: Bool { traspasos.contains { $0.estado.vivo && $0.via == "bluetooth" } }
+    private var porBluetooth: Bool { traspasos.contains { $0.estado == .pasando && $0.via == "bluetooth" && !$0.cortado } }
     var hayVivos: Bool { traspasos.contains { $0.estado.vivo } }
     func decidir(_ id: String) -> Bool? { if bloqueados[id] != nil { return false }; if confianza[id] != nil { return true }; return ven == .confianza || ven == .nadie ? false : nil }
     func oferta(_ e: Entrante) { if entrante != nil { e.responder(false); return }; entrante = e; UINotificationFeedbackGenerator().notificationOccurred(.success); if UIApplication.shared.applicationState != .active { notificar("\(e.traspaso.con.nombre) quiere mandarte algo", resumen(e.traspaso.items)) } }
