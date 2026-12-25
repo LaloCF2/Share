@@ -24,16 +24,25 @@ time.sleep(15); D = []
 for i, s in enumerate(S):
     print(s, sh(f'adb -s {s} install -g -r app/build/outputs/apk/release/app-release.apk')); sh(f'adb -s {s} shell cmd bluetooth_manager enable'); sh(f"adb -s {s} shell settings put global device_name {'Uno Dos'.split()[i]}")
     d = u2.connect(s); D.append(d); d.app_start('com.lalocf.zas'); d(text='Empezar').click(timeout=40)
-a, b = D; ver('se encuentran por Bluetooth', a(text='Dos').wait(timeout=60) and b(text='Uno').wait(timeout=60)); print([x.info['text'] for x in a(textMatches='Por Bluetooth|Mismo Wi-Fi')])
-if not mal:
-    a(text='Texto').click(); a(className='android.widget.EditText').set_text('Hola sin Wi-Fi'); time.sleep(2); a(text='Agregar').click(); time.sleep(1); a(text='Dos').click()
-    ver('llega la pregunta por Bluetooth', b(textContains='quiere mandarte algo').wait(timeout=60))
-    if b(text='Aceptar').exists:
-        b(text='Aceptar').click(); time.sleep(8); fotos('')
-        for t in ('CONNECT', 'Connect', 'Conectar'):
-            if b(text=t).exists: b(text=t).click(); break
-        print('por la red directa:', 'llegó' if b(textContains='Llegó de').wait(timeout=60) else 'el emulador no une las dos redes'); fotos('')
+a, b = D
+def manda(t, directo):
+    if a(description='Quitar todo').exists: a(description='Quitar todo').click(); time.sleep(1)
+    a(text='Texto').click(); a(className='android.widget.EditText').set_text(t); time.sleep(3); a(text='Agregar').click(); time.sleep(1); a(text='Dos').click()
+    if not b(textContains='quiere mandarte algo').wait(timeout=60): ver('llega la pregunta: ' + t, False); return
+    ver('llega la pregunta: ' + t, True); b(text='Aceptar').click(); fin = time.time() + 75
+    while time.time() < fin:
+        if b(textContains='Llegó de').exists: ver('llegó: ' + t, True); return
+        if directo:
+            for x in ('CONNECT', 'Connect', 'Conectar'):
+                if b(text=x).exists: fotos('android pregunta'); b(text=x).click(); break
+        time.sleep(.5)
+    ver('llegó: ' + t, False)
+ver('se encuentran en el mismo Wi-Fi', a(text='Dos').wait(timeout=60) and b(text='Uno').wait(timeout=60)); manda('Hola con Wi-Fi', False)
 for s in S:
-    r = sh(f'adb -s {s} logcat -d -b crash')
+    for i in range(6): sh(f'adb -s {s} shell cmd wifi forget-network {i}')
+time.sleep(25); print([sh(f'adb -s {s} shell cmd wifi status')[:160] for s in S])
+ver('se encuentran por Bluetooth', a(text='Por Bluetooth').wait(timeout=90) and b(text='Por Bluetooth').wait(timeout=90)); manda('Hola sin Wi-Fi', True)
+for s in S:
+    r = sh(f'adb -s {s} logcat -d -b crash'); print(s, sh(f"adb -s {s} logcat -d | grep -iE 'WifiP2p(Service|Native)|p2p.*(fail|error)|WifiNetworkFactory|NetworkRequestMatch' | tail -12")[-1800:] if mal else '')
     if 'com.lalocf.zas' in r: mal.append('se cerró'); print(r[-2500:])
 sh('adb -s emulator-5556 emu kill'); sys.exit(bool(mal))
