@@ -1,0 +1,12 @@
+name: Medir almacenes para enlaces
+on:
+  push: { branches: [desarrollo], paths: ['pruebas/almacenes.py', '.github/workflows/almacenes.yml'] }
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  medir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 pruebas/almacenes.py 24
