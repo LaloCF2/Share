@@ -65,8 +65,8 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
     }
 
     private fun saludar(c: Canal, tok: String?): Map<String, Any?> {
-        c.json("t" to "hola", "v" to 1, "n" to nombre(), "k" to tipo, "tok" to tok)
-        val h = c.leerJson(); if (h.s("t") != "hola") throw IOException("no saludó"); return h
+        c.json("t" to "hola", "v" to 2, "n" to nombre(), "k" to tipo, "tok" to tok)
+        val h = c.leerJson(); if (h.s("t") != "hola") throw IOException("no saludó"); c.version = h.n("v").toInt(); return h
     }
     private fun persona(c: Canal, h: Map<String, Any?>) = Persona(c.idOtro, (h.s("n") ?: "").filter { it >= ' ' }.trim().take(40).ifEmpty { "Sin nombre" }, h.s("k") ?: "otro")
 
@@ -149,7 +149,8 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
 
         // Mientras se manda, alguien tiene que escuchar por si el otro cancela o avisa que ya acabó
         val fin = CompletableFuture<Boolean>(); c.socket.soTimeout = 0
-        hilos.execute { try { while (true) if (c.leerJson().s("t") == "listo") { fin.complete(true); break } } catch (e: IOException) { fin.completeExceptionally(e); c.cerrar() } }
+        t.pausaOtro = false; if (t.pausaMia && c.version >= 2) c.json("t" to "pausa")
+        hilos.execute { try { while (true) { val m = c.leerJson(); if (m.s("t") == "listo") { fin.complete(true); break }; pausas(t, m.s("t")) } } catch (e: IOException) { fin.completeExceptionally(e); c.cerrar() } }
         try {
             val b = ByteArray(Canal.BLOQUE + 1)
             for ((i, f) in fuentes.withIndex()) {
@@ -159,7 +160,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
                 val e = try { f.abrir(p) } catch (e: Exception) { c.json("t" to "alto"); throw FuenteRota("No se pudo leer ${it.n.substringAfterLast('/')}") }
                 e.use { en ->
                     while (p < it.s) {
-                        var n = 0; val quiero = minOf(Canal.BLOQUE.toLong(), it.s - p).toInt()
+                        esperarPausa(c, t); var n = 0; val quiero = minOf(Canal.BLOQUE.toLong(), it.s - p).toInt()
                         while (n < quiero) { val k = try { en.read(b, 1 + n, quiero - n) } catch (x: IOException) { -1 }; if (k <= 0) break; n += k }
                         if (n < quiero) { c.json("t" to "alto"); throw FuenteRota("${it.n.substringAfterLast('/')} cambió mientras se mandaba") }
                         c.mandar('D', b, n); p += n; t.hecho += n; t.medir()
@@ -168,7 +169,8 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
                 }
                 c.json("t" to "fin", "i" to i)
             }
-            fin.get(120, TimeUnit.SECONDS)
+            // Con una pausa del otro lado al final, "listo" puede tardar
+            while (true) try { fin.get(120, TimeUnit.SECONDS); break } catch (e: java.util.concurrent.TimeoutException) { if (!t.pausado) throw IOException("no contestó") }
         } catch (e: Exception) {
             if (e is Alto || e is FuenteRota) throw e
             // Si el otro alcanzó a decir por qué, esa es la razón de verdad
@@ -177,6 +179,33 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
         }
         listo(c, t)
     }
+
+    private fun pausas(t: Traspaso, m: String?): Boolean = when (m) {
+        "pausa" -> { t.pausaOtro = true; t.velocidad = 0; oyente.traspaso(t); true }
+        "sigue" -> { t.pausaOtro = false; oyente.traspaso(t); true }
+        "late" -> true
+        else -> false
+    }
+    /** En pausa la conexión se queda abierta con un latido cada 5 segundos, para seguir al instante. */
+    private fun esperarPausa(c: Canal, t: Traspaso) {
+        var k = 0
+        while (t.pausado && !t.cancelado) { if (k++ % 25 == 0) c.json("t" to "late"); Thread.sleep(200) }
+    }
+    fun pausar(t: Traspaso, si: Boolean) {
+        if (t.estado != Estado.PASANDO || t.pausaMia == si) return
+        t.pausaMia = si; t.velocidad = 0; oyente.traspaso(t); val c = t.canal ?: return
+        if (c.version >= 2) hilos.execute { try { c.json("t" to if (si) "pausa" else "sigue") } catch (_: IOException) {} }
+    }
+
+    /** Algo que se manda a un lugar que no es otro Zas (Nimbo, un enlace) pero se ve igual que un envío. */
+    fun encargo(a: Persona, items: List<Item>, mini: String?, trabajo: (Traspaso) -> Unit): Traspaso {
+        val t = Traspaso(codigo(8), true, a, items, mini); oyente.traspaso(t)
+        hilos.execute { try { t.estado = Estado.PASANDO; t.inicio = System.currentTimeMillis(); oyente.traspaso(t); trabajo(t); if (t.cancelado) throw Alto(false); t.hecho = t.total; t.estado = Estado.LISTO; t.fin = System.currentTimeMillis(); oyente.traspaso(t) }
+            catch (e: Exception) { terminar(t, if (t.cancelado) Alto(false) else e as? Avisado ?: Avisado("No se pudo mandar a ${t.con.nombre}. Revisa tu conexión", e)) } }
+        return t
+    }
+    /** Un error cuyo mensaje ya está escrito para la persona. */
+    class Avisado(m: String, c: Throwable? = null) : IOException(m, c)
 
     private fun listo(c: Canal, t: Traspaso) { t.hecho = t.total; t.estado = Estado.LISTO; t.fin = System.currentTimeMillis(); oyente.traspaso(t); c.cerrar() }
 
@@ -188,7 +217,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
             t.cancelado -> "Lo cancelaste"
             e is Rechazo && e.por == "espacio" -> "${t.con.nombre} no tiene espacio"
             e is Rechazo -> "${t.con.nombre} no lo aceptó"
-            e is FuenteRota -> e.message
+            e is FuenteRota || e is Avisado -> e.message
             t.inicio > 0 -> "Se cortó la conexión. Si lo mandan otra vez, sigue donde se quedó"
             e.message == "puente" || e is PuenteRoto -> e.message
             e is EOFException || e is java.net.SocketTimeoutException -> "${t.con.nombre} no contestó"
@@ -201,7 +230,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
     fun cancelar(t: Traspaso) {
         if (!t.estado.vivo) return
         t.cancelado = true; val c = t.canal
-        hilos.execute { if (c != null) { try { c.json("t" to "alto") } catch (_: IOException) {}; Thread.sleep(150); c.cerrar() } else if (t.envia) terminar(t, Alto(false)) }
+        hilos.execute { if (c != null) { try { c.json("t" to "alto") } catch (_: IOException) {}; Thread.sleep(150); c.cerrar() } else if (t.envia && t.estado != Estado.PASANDO) terminar(t, Alto(false)) }
     }
 
     // ------------------------------------------------------------ recibir
@@ -245,23 +274,24 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
             val desde = items.mapIndexed { i, x -> if (x.enOferta) 0L else if (tr.lugares.containsKey(i)) x.s else destino.avance(quien.id, x).coerceIn(0, x.s) }
             tr.estado = Estado.PASANDO; if (tr.inicio == 0L) tr.inicio = System.currentTimeMillis()
             tr.error = null; tr.hecho = desde.sum(); oyente.traspaso(tr)
-            c.json("t" to "si", "desde" to desde); c.socket.soTimeout = 45_000
+            c.json("t" to "si", "desde" to desde); c.socket.soTimeout = 45_000; tr.pausaOtro = false; if (tr.pausaMia && c.version >= 2) c.json("t" to "pausa")
+            fun mensaje(): Map<String, Any?> { while (true) { val m = c.leerJson(); if (!pausas(tr, m.s("t"))) return m } }
 
             for ((i, it) in items.withIndex()) {
                 if (it.enOferta) continue
                 if (desde[i] == it.s && it.s > 0) { if (!tr.lugares.containsKey(i)) tr.lugares[i] = destino.terminar(quien.id, it); continue }
-                val m = c.leerJson(); if (m.s("t") != "item" || m.n("i") != i.toLong() || m.n("desde") != desde[i]) throw IOException("orden inesperado")
+                val m = mensaje(); if (m.s("t") != "item" || m.n("i") != i.toLong() || m.n("desde") != desde[i]) throw IOException("orden inesperado")
                 tr.actual = i; var p = desde[i]
                 destino.abrir(quien.id, it, p).use { sal ->
                     while (p < it.s) {
                         val n = c.leer()
-                        if (c.tipo != 'D') { if (String(c.claro, 1, n).contains("\"alto\"")) throw Alto(true); throw IOException("se esperaban datos") }
+                        if (c.tipo != 'D') { val m = try { Json.objeto(String(c.claro, 1, n)).s("t") } catch (_: IllegalArgumentException) { null }; if (m == "alto") throw Alto(true); if (pausas(tr, m)) continue; throw IOException("se esperaban datos") }
                         if (p + n > it.s) throw IOException("datos de más")
                         sal.write(c.claro, 1, n); p += n; tr.hecho += n; tr.medir()
                         if (tr.cancelado) throw Alto(false)
                     }
                 }
-                if (c.leerJson().s("t") != "fin") throw IOException("faltó el final")
+                if (mensaje().s("t") != "fin") throw IOException("faltó el final")
                 tr.lugares[i] = destino.terminar(quien.id, it)
             }
             c.json("t" to "listo"); tr.hecho = tr.total; tr.estado = Estado.LISTO; tr.fin = System.currentTimeMillis(); oyente.traspaso(tr)

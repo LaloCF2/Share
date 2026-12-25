@@ -15,11 +15,20 @@ class Web(private val nodo: Nodo) {
     @Volatile var ofrece: List<Fuente> = emptyList()
     @Volatile var visitas = 0; private set
 
+    /** El álbum entre varios: lo que sube cada quien se ofrece a todos los demás. */
+    class Aporte(val f: Fuente, val de: String)
+    class Album(val nombre: String) { val cosas = java.util.concurrent.CopyOnWriteArrayList<Aporte>() }
+    @Volatile var album: Album? = null
+    /** Cómo volver a abrir algo que ya se guardó, y cómo sacarle una miniatura. Lo sabe cada sistema. */
+    var reabrir: (Item, String) -> Fuente? = { _, _ -> null }
+    var mini: (Fuente) -> ByteArray? = { null }
+    private fun todo(): List<Aporte> = ofrece.map { Aporte(it, nodo.nombrePropio()) } + (album?.cosas ?: emptyList())
+
     fun abrir(): String { clave = codigo(5); visitas = 0; return clave!! }
-    fun cerrar() { clave = null; ofrece = emptyList() }
+    fun cerrar() { clave = null; ofrece = emptyList(); album = null }
 
     /** El mismo QR sirve para la cámara normal (abre la página) y para la app (se reconocen). */
-    fun enlace(ip: String) = "http://$ip:${nodo.puerto}/${clave ?: ""}#${nodo.yo.id}"
+    fun enlace(ip: String) = "http://$ip:${nodo.puerto}/${clave ?: ""}#" + if (album != null) "album" else nodo.yo.id
 
     private class Pet(val metodo: String, val ruta: String, val query: Map<String, String>, val cab: Map<String, String>, val cuerpo: InputStream)
 
@@ -36,12 +45,12 @@ class Web(private val nodo: Nodo) {
             Thread.sleep(300)
             texto("404 Not Found", "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Zas</title><body style='font:18px system-ui;margin:3em auto;max-width:26em;padding:0 1.5em'><p>Esta página ya se cerró. Pide que abran otra vez <b>Sin app</b> en Zas y escanea el QR nuevo.", "text/html; charset=utf-8"); return
         }
-        val lista = ofrece
+        val lista = todo()
         when (partes.getOrNull(1) ?: "") {
             "" -> { visitas++; texto("200 OK", pagina, "text/html; charset=utf-8", "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:") }
-            "lista" -> texto("200 OK", Json.texto(mapOf("de" to nodo.nombrePropio(), "items" to lista.map { it.item.mapa() })), "application/json; charset=utf-8")
+            "lista" -> texto("200 OK", Json.texto(mapOf("de" to nodo.nombrePropio(), "album" to album?.nombre, "zip" to (Zip.peso(lista.map { it.f }.filter { !it.item.enOferta }) > 0), "items" to lista.map { it.f.item.mapa() + ("a" to it.de) })), "application/json; charset=utf-8")
             "f" -> {
-                val f = partes.getOrNull(2)?.toIntOrNull()?.let { lista.getOrNull(it) }
+                val f = partes.getOrNull(2)?.toIntOrNull()?.let { lista.getOrNull(it) }?.f
                 if (f == null || f.item.enOferta) { texto("404 Not Found", "No está"); return }
                 val total = f.item.s; var a = 0L; var z = total - 1; var parcial = false
                 Regex("bytes=(\\d*)-(\\d*)").matchEntire(pide.cab["range"] ?: "")?.let { m ->
@@ -65,6 +74,15 @@ class Web(private val nodo: Nodo) {
                 }
                 o.flush()
             }
+            "m" -> { val b = partes.getOrNull(2)?.toIntOrNull()?.let { lista.getOrNull(it) }?.f?.takeIf { it.item.c == "foto" || it.item.c == "video" }?.let { try { mini(it) } catch (_: Exception) { null } }
+                if (b == null) { texto("404 Not Found", "No hay"); return }; cab("200 OK", "image/jpeg", b.size.toLong()); if (pide.metodo != "HEAD") o.write(b); o.flush() }
+            "zip" -> {
+                val l = lista.map { it.f }.filter { !it.item.enOferta }; val n = Zip.peso(l); if (n < 0 || l.isEmpty()) { texto("404 Not Found", "Descarga uno por uno"); return }
+                cab("200 OK", "application/zip", n, "Content-Disposition: attachment; filename*=UTF-8''" + URLEncoder.encode(Item.limpiar(album?.nombre ?: "Zas").replace('/', ' '), "UTF-8").replace("+", "%20") + ".zip"); if (pide.metodo == "HEAD") { o.flush(); return }
+                val t = Traspaso(codigo(8), true, NAVEGADOR, l.map { it.item }); t.estado = Estado.PASANDO; t.inicio = System.currentTimeMillis(); nodo.avisar(t); s.soTimeout = 0
+                val k0 = k; try { Zip.escribir(l, o) { k -> if (k0 != clave || t.cancelado) throw IOException("cerrado"); t.hecho += k; t.medir() }; t.estado = Estado.LISTO } catch (x: IOException) { t.estado = if (t.cancelado) Estado.CANCELADO else Estado.ERROR; t.error = "La descarga se cortó"; s.close() }
+                t.fin = System.currentTimeMillis(); nodo.avisar(t)
+            }
             // Una página de otro sitio no puede mandar esta cabecera sin permiso, y aquí no se le da
             "subir" -> {
                 if (pide.metodo != "POST" || pide.cab["x-zas"] != "1") { texto("405 Method Not Allowed", "No"); return }
@@ -79,13 +97,14 @@ class Web(private val nodo: Nodo) {
                     texto("200 OK", "ok"); return
                 }
                 val it = Item(Item.limpiar(pide.query["n"] ?: "archivo"), largo, m.take(120), pide.query["d"]?.toLongOrNull() ?: 0, clase)
-                val t = Traspaso(codigo(8), false, NAVEGADOR, listOf(it))
+                val autor = (pide.query["de"] ?: "").filter { x -> x >= ' ' }.trim().take(30); val t = Traspaso(codigo(8), false, if (autor.isEmpty()) NAVEGADOR else Persona("web", autor, "web"), listOf(it))
+                if (album?.let { it.cosas.size >= 3000 } == true) { texto("507 Insufficient Storage", "Lleno"); return }
                 if (largo > nodo.destino.libre() - 50_000_000L) { texto("507 Insufficient Storage", "No hay espacio"); return }
                 t.inicio = System.currentTimeMillis(); t.estado = Estado.PASANDO; t.canal = null; nodo.avisar(t); s.soTimeout = 45_000
                 try {
                     // Cada subida empieza de cero: el navegador no sabe continuar
                     nodo.destino.abrir("web", it, 0).use { sal -> val b = ByteArray(Canal.BLOQUE); while (t.hecho < largo) { if (t.cancelado || clave != k) throw Alto(false); val r = pide.cuerpo.read(b, 0, minOf(b.size.toLong(), largo - t.hecho).toInt()); if (r < 0) throw IOException("corto"); sal.write(b, 0, r); t.hecho += r; t.medir() } }
-                    t.lugares[0] = nodo.destino.terminar("web", it); t.estado = Estado.LISTO; texto("200 OK", "ok")
+                    val lug = nodo.destino.terminar("web", it); t.lugares[0] = lug; album?.let { a -> reabrir(it, lug)?.let { f -> a.cosas.add(Aporte(f, autor.ifEmpty { "Alguien" })) } }; t.estado = Estado.LISTO; texto("200 OK", "ok")
                 } catch (x: IOException) { t.estado = if (x is Alto) Estado.CANCELADO else Estado.ERROR; t.error = if (x is Alto) "Lo cancelaste" else "La subida se cortó"; s.close() }
                 t.fin = System.currentTimeMillis(); nodo.avisar(t)
             }

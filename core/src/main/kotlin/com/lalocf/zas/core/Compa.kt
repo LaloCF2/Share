@@ -30,6 +30,9 @@ class DestinoCarpeta(val dir: File) : Destino {
 /**
  * Un Zas de línea de comandos. Sirve para probar las apps contra otro aparato de verdad:
  *   recibir <carpeta>            espera y acepta todo; imprime lo que llega
+ *   album <nombre> <fotos>       abre un álbum entre varios
+ *   enlace <días> <archivos>     crea un enlace de verdad y luego lo borra
+ *   nimbo <contraseña> <archivos> guarda en el Nimbo de esta red
  *   mandar <ip:puerto> <cosas>   manda archivos, o textos que empiecen con "texto:"
  */
 object Compa {
@@ -44,7 +47,16 @@ object Compa {
                 if (t.envia && !t.estado.vivo) { bien = t.estado == Estado.LISTO; println("${peso(t.total * 1000 / maxOf(1, t.fin - t.inicio))}/s"); fin.countDown() }
             }
         })
+        // enlace <dias> <archivos>: crea un enlace de verdad, lo revisa y lo borra
+        if (a.getOrNull(0) == "enlace") { val l = a.drop(2).map { FuenteArchivo(File(it)) }; val e = Enlaces("prueba-" + codigo(8)); var x: Enlace? = null
+            val t = n.encargo(Persona("enlace", "Enlace", "enlace"), l.map { it.item }, null) { x = e.crear(l, "Prueba", Enlaces.Limite(a[1].toInt(), if (l.size > 1) "clave1234" else null, 5), it) }
+            fin.await(); println("ENLACE ${x?.url} caduca=${x?.let { java.util.Date(it.caduca) }} causa=${t.causa}"); val u = x ?: System.exit(1).let { return }
+            fun cod() = (java.net.URL(u.url).openConnection() as java.net.HttpURLConnection).run { setRequestProperty("User-Agent", Enlaces.AGENTE); responseCode }
+            println("página: ${cod()}"); e.borrar(u); Thread.sleep(1500); println("borrado, página: ${cod()}"); System.exit(0) }
+        if (a.getOrNull(0) == "nimbo") { val nb = (Nimbo.buscar().firstOrNull() ?: Nimbo("127.0.0.1", 4849, "", "Nimbo", null)).entrar(a[1], "prueba"); println("NIMBO ${nb.nombre} ${nb.ip}:${nb.puerto}"); val l = a.drop(2).map { FuenteArchivo(File(it)) }; n.encargo(Persona("nimbo", nb.nombre, "nube"), l.map { it.item }, null) { nb.subir(l, it) }; fin.await(); System.exit(if (bien) 0 else 1) }
         n.encender(); println("ZAS puerto=${n.puerto} id=${n.yo.id}")
+        if (a.getOrNull(0) == "album") { n.web.abrir(); n.web.album = Web.Album(a[1]); n.web.reabrir = { i, l -> FuenteArchivo(File(l), i.c, i.n, i.m) }; n.web.mini = { f -> (f as? FuenteArchivo)?.f?.readBytes() }
+            n.web.ofrece = a.drop(2).map { FuenteArchivo(File(it), "foto", mime = "image/png") }; println("ALBUM ${n.web.enlace("127.0.0.1")}"); Thread.currentThread().join() }
         if (a.getOrNull(0) == "recibir") { Thread.currentThread().join() }
         val (ip, p) = a[1].split(":")
         val f = a.drop(2).map { if (it.startsWith("texto:")) FuenteTexto(Item(it.drop(6).take(60), 0, "text/plain", 0, if (it.drop(6).startsWith("http")) "enlace" else "texto", it.drop(6))) else FuenteArchivo(File(it), when (it.substringAfterLast('.')) { "png", "jpg" -> "foto"; "mp4" -> "video"; else -> "archivo" }, mime = when (it.substringAfterLast('.')) { "png" -> "image/png"; "jpg" -> "image/jpeg"; else -> "application/octet-stream" }) }

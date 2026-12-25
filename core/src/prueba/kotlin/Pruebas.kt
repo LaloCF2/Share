@@ -70,6 +70,11 @@ fun main() {
     val chico = object : Fuente { override val item = Item("miente.bin", 1000, "", 0, "archivo"); override fun abrir(desde: Long) = ByteArray(10).inputStream() }
     t = a.n.enviar(nadie, listOf(chico), null, a.n.directo(L, b.n.puerto, null)).espera(); ver("archivo que cambió", t.estado == Estado.CANCELADO || t.estado == Estado.ERROR && t.error!!.contains("cambió"), t.error)
 
+    // Pausa: de los dos lados, y sigue
+    for (quien in listOf("manda", "recibe")) { val la = arch("pausa-$quien.bin", 60_000_000); t = a.n.enviar(nadie, listOf(Lenta(la)), null, a.n.directo(L, b.n.puerto, null)); while (t.hecho < 6_000_000) Thread.sleep(5)
+        val rb = b.recibidos().last(); val (pn, pt) = if (quien == "manda") a.n to t else b.n to rb; pn.pausar(pt, true); Thread.sleep(900); val x1 = t.hecho; Thread.sleep(900)
+        ver("pausa el que $quien", t.hecho == x1 && x1 < t.total && t.pausado && rb.pausado, "${t.hecho} $x1 ${t.pausado} ${rb.pausado}"); pn.pausar(pt, false); t.espera(40); ver("sigue después de la pausa", t.estado == Estado.LISTO && iguales(la, File(b.dir, la.name)), t.error) }
+
     // Puente: el que manda puso la red y el otro le llama de regreso
     val tok = codigo(8); val vuelta = a.n.esperarLlamada(tok)
     t = a.n.enviar(nadie, listOf(FuenteArchivo(ex)), null) { vuelta.get(10, TimeUnit.SECONDS) }; b.regla = { null }
@@ -98,5 +103,27 @@ fun main() {
     ver("web: otra página no puede subir", pide("/$k/subir?n=x", "POST", emptyMap(), byteArrayOf(1)).first == 405)
     ver("web: texto", pide("/$k/subir?c=texto", "POST", sub, "https://a.mx".toByteArray()).first == 200 && a.recibidos().last().items[0].let { it.c == "enlace" && it.v == "https://a.mx" })
     a.n.web.cerrar(); ver("web: al cerrar ya no entra nadie", pide("/$k").first == 404)
+    // Álbum entre varios
+    a.n.web.reabrir = { i, l -> FuenteArchivo(File(l), i.c, i.n, i.m) }; a.n.web.mini = { byteArrayOf(1, 2, 3) }; val k2 = a.n.web.abrir(); a.n.web.album = Web.Album("Fiesta ñ"); a.n.web.ofrece = listOf(FuenteArchivo(c, "foto", "mía.png", "image/png"))
+    pide("/$k2/subir?n=mía.png&de=Beto".replace("í", "%C3%AD"), "POST", sub, ex.readBytes()); pide("/$k2/subir?n=baile.png&de=Caro", "POST", sub, c.readBytes())
+    val la = Json.objeto(String(pide("/$k2/lista").second)); ver("álbum: todos ven todo", la.s("album") == "Fiesta ñ" && la.objetos("items").map { it.s("a") } == listOf("Ana", "Beto", "Caro") && la["zip"] == true, la)
+    ver("álbum: lo de otro se descarga", pide("/$k2/f/1").second.contentEquals(ex.readBytes()) && pide("/$k2/m/2").second.size == 3)
+    val zf = File(base, "x.zip"); pide("/$k2/zip").let { zf.writeBytes(it.second); ver("álbum: zip con su tamaño exacto", it.third.getHeaderField("Content-Length").toInt() == it.second.size) }
+    java.util.zip.ZipFile(zf).use { z -> val n = z.entries().toList().map { it.name }; ver("álbum: zip correcto", n == listOf("mía.png", "mía (1).png", "baile.png") && z.getInputStream(z.getEntry("mía (1).png")).readBytes().contentEquals(ex.readBytes()), n) }
+    ver("índice de un zip", zf.inputStream().use { Zip.indice(it.channel) }.size == 3)
+    ver("reconoce un mod", Mods.parece(listOf("MiMod/pack.json")) && Mods.parece(listOf("m/songs/a/Inst.ogg", "m/images/x.png", "m/data/a.json", "m/characters/bf.json")) && !Mods.parece(listOf("fotos/images/a.png", "songs/a.mp3")) && !Mods.parece(emptyList()))
+    a.n.web.cerrar()
+    val en = Enlaces("x"); ver("enlace: no acepta apps", en.rechazados(listOf(Item("a.APK", 1, "", 0, "archivo"), Item("b.zip", 1, "", 0, "archivo"), Item("c", 1, "", 0, "app"))).size == 2)
+    // Un storage.to de mentira, para probar pedazos, reintentos y borrado sin tocar el de verdad
+    run { val subido = ConcurrentHashMap<Int, ByteArray>(); val vistos = CopyOnWriteArrayList<String>(); val fallo = java.util.concurrent.atomic.AtomicBoolean(true); val gr = arch("enlace.bin", 3_500_000)
+        val h = com.sun.net.httpserver.HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0); h.executor = Executors.newCachedThreadPool(); val bs = "http://127.0.0.1:${h.address.port}"
+        h.createContext("/") { x -> val cu = x.requestBody.readBytes(); val ru = x.requestURI.path; vistos.add(x.requestMethod + " " + ru); var cod = 200
+            val r = when { ru == "/api/upload/init" -> """{"type":"multipart","upload_id":"u","r2_key":"k","part_size":1000000,"total_parts":4,"initial_urls":{"1":"$bs/p/1"},"owner_token":"o"}"""
+                ru == "/api/upload/parts" -> """{"part_urls":[{"partNumber":2,"url":"$bs/p/2"},{"partNumber":3,"url":"$bs/p/3"},{"partNumber":4,"url":"$bs/p/4"}]}"""
+                ru.startsWith("/p/") -> { val q = ru.drop(3).toInt(); if (q == 3 && fallo.getAndSet(false)) cod = 500 else { subido[q] = cu; x.responseHeaders.add("ETag", "e$q") }; "" }
+                ru == "/api/upload/confirm" -> """{"file":{"id":"abc","url":"https://storage.to/abc"},"owner_token":"d"}"""; else -> "{\"success\":true}" }
+            val b2 = r.toByteArray(); x.sendResponseHeaders(cod, if (b2.isEmpty()) -1 else b2.size.toLong()); x.responseBody.use { it.write(b2) } }; h.start()
+        val es = Enlaces("v", "$bs/api"); var e: Enlace? = null; val te = a.n.encargo(Persona("enlace", "Enlace", "enlace"), listOf(FuenteArchivo(gr).item), null) { e = es.crear(listOf(FuenteArchivo(gr)), "x", Enlaces.Limite(5, "hola1", null), it) }.espera()
+        ver("enlace: en pedazos y reintenta", te.estado == Estado.LISTO && (1..4).map { subido[it]!! }.reduce { p, q -> p + q }.contentEquals(gr.readBytes()) && te.hecho == te.total, "${te.causa} $vistos"); ver("enlace: contraseña y caducidad", e?.url == "https://storage.to/abc" && vistos.containsAll(listOf("POST /api/file/abc/password", "POST /api/file/abc/expiry"))); es.borrar(e!!); ver("enlace: se borra", vistos.last() == "DELETE /api/file/abc"); h.stop(0) }
     println(if (mal == 0) "TODO BIEN" else "$mal FALLAS"); base.deleteRecursively(); System.exit(if (mal == 0) 0 else 1)
 }

@@ -94,6 +94,8 @@ class Canal private constructor(
     private var bufEnv = ByteArray(BLOQUE + 64); private var bufRec = ByteArray(BLOQUE + 64)
     var claro = ByteArray(BLOQUE + 64); private set
     @Volatile var cerrado = false; private set
+    /** Qué versión del idioma habla el otro. La 2 sabe pausar. */
+    @Volatile var version = 1
 
     private fun iv(n: Long) = GCMParameterSpec(128, ByteArray(12).also { for (i in 0..7) it[4 + i] = (n ushr (56 - 8 * i)).toByte() })
 
