@@ -201,6 +201,8 @@ private fun android.content.Context.mainExecutorCompat() = androidx.core.content
     val alb = Zas.nodo.web.album
     val c = LocalContext.current; val cs = MaterialTheme.colorScheme; val red = Zas.redPropia; val ip = red?.ip ?: Zas.misIps.firstOrNull(); var arma by remember { mutableStateOf(false) }
     val permisos = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
+    // Al soltar una red directa el sistema no avisa: se vuelve a leer la dirección para no enseñar un QR viejo
+    LaunchedEffect(Unit) { while (true) { val l = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Zas.direcciones() }; if (l != Zas.misIps) Zas.misIps = l; kotlinx.coroutines.delay(2000) } }
     val n = Zas.bandeja.size
     Base({ Zas.webOculta = true }) {
         Text(alb?.nombre ?: "Sin app", style = MaterialTheme.typography.headlineSmall)

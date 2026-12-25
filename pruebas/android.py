@@ -52,7 +52,7 @@ if i:
 else: print('sin foto en la galería')
 toca('App'); time.sleep(2); foto('apps'); d(className='android.widget.EditText').set_text('Zas'); time.sleep(3); d(checkable=True).click(); toca('Agregar 1')
 ver('app en la bandeja', d(textContains='Zas.apk').wait(timeout=20)); toca('Compu de prueba'); time.sleep(6); f = '/tmp/recibe/Zas.apk'; ver('manda una app', os.path.exists(f) and md5(f) == md5('app/build/outputs/apk/release/app-release.apk'), sh('ls -la /tmp/recibe; tail -3 /tmp/compa.txt'))
-d(description='Quitar todo').click(); toca('Texto'); d(className='android.widget.EditText').set_text('https://lalocf-ports.xubi.org'); toca('Agregar'); toca('Compu de prueba'); time.sleep(3); ver('manda un enlace', 'lalocf-ports' in open('/tmp/compa.txt').read()); d(description='Quitar todo').click()
+d(description='Quitar todo').click(); toca('Texto'); d(className='android.widget.EditText').set_text('https://lalocf-ports.xubi.org'); time.sleep(2); toca('Agregar'); toca('Compu de prueba'); time.sleep(3); ver('manda un enlace', 'lalocf-ports' in open('/tmp/compa.txt').read()); d(description='Quitar todo').click()
 
 p = mandar('/tmp/envia/foto.png', '/tmp/envia/grande.bin', 'texto:Hola desde la laptop'); ver('pregunta antes de recibir', d(textContains='quiere mandarte algo').wait(timeout=25)); foto('oferta'); toca('Aceptar'); time.sleep(.4); foto('recibiendo')
 o, _ = p.communicate(timeout=90); ver('recibe tres cosas', p.returncode == 0, o[-600:]); print('     ', o.strip().splitlines()[-1]); foto('llego')
@@ -88,11 +88,11 @@ if i and API >= 30:
         ver('sale en el menú Compartir', 'zas-' + k in adb('dumpsys shortcut com.lalocf.zas'))
         adb(f'am start -a android.intent.action.SEND -d content://media/external/images/media/{i[1]} -t image/png --eu android.intent.extra.STREAM content://media/external/images/media/{i[1]} --es android.intent.extra.shortcut.ID zas-{k} --grant-read-uri-permission -n {PK}/.MainActivity'); time.sleep(7); ver('compartir directo a una persona', any(x.endswith('.png') for x in os.listdir('/tmp/recibe')))
 # Pausa
-open('/tmp/envia/pesado.bin', 'wb').write(os.urandom(1000) * 1_500_000); p = mandar('/tmp/envia/pesado.bin'); toca('Aceptar', 25)
+open('/tmp/envia/pesado.bin', 'wb').write(os.urandom(1000) * 1_500_000); p = mandar('/tmp/envia/pesado.bin'); d(text='Aceptar').wait(timeout=25); d.jsonrpc.setConfigurator({'waitForIdleTimeout': 50}); toca('Aceptar'); t0 = time.time()
 if d(description='Pausar').wait(timeout=8):
     d(description='Pausar').click(); ok = d(description='Seguir').wait(timeout=5); foto('en-pausa'); time.sleep(3); ver('pausa', ok and p.poll() is None); d(description='Seguir').click()
-else: print('pasó tan rápido que no dio tiempo de pausar')
-p.communicate(timeout=120); ver('sigue después de la pausa', p.returncode == 0)
+else: print('pasó tan rápido que no dio tiempo de pausar', p.poll(), round(time.time() - t0, 1)); foto('sin-pausar')
+d.jsonrpc.setConfigurator({'waitForIdleTimeout': 10000}); p.communicate(timeout=120); ver('sigue después de la pausa', p.returncode == 0)
 # Álbum
 toca('Álbum'); d(className='android.widget.EditText').set_text('Fiesta'); time.sleep(2); toca('Abrir el álbum'); time.sleep(2); foto('album'); u = next((x.info['text'] for x in d(textStartsWith='http://')), ''); B = f"http://127.0.0.1:49900/{u.rsplit('/', 1)[-1]}/"
 try:
