@@ -50,7 +50,7 @@ object Avisos {
     fun quitarOferta(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(2)
     fun avance(c: Context, t: Traspaso) = sale(c, 3, base(c, "avance").setContentTitle((if (t.envia) "Mandando a " else "Recibiendo de ") + t.con.nombre).setContentText("${resumen(t.items)}, ${peso(t.velocidad)}/s").setProgress(100, (t.fraccion * 100).toInt(), false).setOngoing(true).setSilent(true).setContentIntent(abrir(c)).build())
     fun sinAvance(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(3)
-    fun llego(c: Context, t: Traspaso) { if (Zas.aLaVista) return
+    fun llego(c: Context, t: Traspaso) { if (Zas.alFrente) return
         val i = t.items[0]; val txt = if (i.enOferta && t.items.size == 1 && i.c != "wifi") i.v ?: "" else resumen(t.items)
         sale(c, 100 + (t.x.hashCode() and 0xfff), base(c, "llego").setContentTitle("Llegó de ${t.con.nombre}").setContentText(txt).setStyle(NotificationCompat.BigTextStyle().bigText(txt.take(400))).setAutoCancel(true).setContentIntent(abrir(c, "historial")).build()) }
 }

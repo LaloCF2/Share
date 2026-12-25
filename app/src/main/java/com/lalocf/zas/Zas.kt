@@ -61,6 +61,7 @@ object Zas {
     var redPropia by mutableStateOf<Puente.Red?>(null)
     var misIps by mutableStateOf<List<String>>(emptyList())
     var aLaVista = false; private set
+    var alFrente = false
     private var encendido = false
 
     private lateinit var radio: Radio
@@ -190,13 +191,18 @@ object Zas {
                     } catch (e: Exception) { radio.respuestas[dev.address] = "{\"no\":1}"; decir(e.message ?: "No se pudo conectar") }
                 }
             }
-            pedido = p; if (!aLaVista) Avisos.oferta(ctx, "$nombre quiere mandarte algo", p.que + (if (bytes > 0) ", ${peso(bytes)}" else ""), null)
+            pedido = p; if (!alFrente) avisarPendiente()
             principal.postDelayed({ if (pedido === p) p.responder(false) }, 60_000)
         }
     }
 
     // ------------------------------------------------------------ avisos del motor
 
+    /** Si hay una pregunta sin contestar y la app no está al frente, la pregunta sale como aviso. */
+    fun avisarPendiente() {
+        entrante?.traspaso?.let { t -> return Avisos.oferta(ctx, "${t.con.nombre} quiere mandarte algo", resumen(t.items) + (if (t.total > 0) ", ${peso(t.total)}" else ""), t.mini) }
+        pedido?.let { p -> Avisos.oferta(ctx, "${p.nombre} quiere mandarte algo", p.que + (if (p.bytes > 0) ", ${peso(p.bytes)}" else ""), null) }
+    }
     fun haySesion() = traspasos.any { it.estado.vivo } || web
     private var pulsando = false
     private val pulsar = object : Runnable { override fun run() { pulso++; if (traspasos.any { it.estado.vivo }) { if (pulso % 6 == 0) traspasos.lastOrNull { it.estado == Estado.PASANDO }?.let { Avisos.avance(ctx, it) }; principal.postDelayed(this, 100) } else { pulsando = false; Avisos.sinAvance(ctx); candados(false); refrescar() } } }
@@ -210,7 +216,7 @@ object Zas {
         }
         override fun oferta(e: Entrante) { principal.post {
             if (entrante != null) { e.responder(false); return@post }
-            entrante = e; if (!aLaVista) Avisos.oferta(ctx, "${e.traspaso.con.nombre} quiere mandarte algo", resumen(e.traspaso.items) + (if (e.traspaso.total > 0) ", ${peso(e.traspaso.total)}" else ""), e.traspaso.mini)
+            entrante = e; if (!alFrente) avisarPendiente()
         } }
         override fun ofertaTerminada(e: Entrante) { principal.post { if (entrante === e) { entrante = null; Avisos.quitarOferta(ctx) } } }
         override fun traspaso(t: Traspaso) { principal.post {

@@ -22,6 +22,9 @@ class MainActivity : ComponentActivity() {
         Zas.encender(); if (b == null) atender(intent)
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); atender(i) }
+    // Android puede tardar en llamar a onStop: para saber si hay que avisar, cuenta quién está al frente
+    override fun onResume() { super.onResume(); Zas.alFrente = true; Avisos.quitarOferta(this) }
+    override fun onPause() { super.onPause(); Zas.alFrente = false; Zas.avisarPendiente() }
     override fun onStart() { super.onStart(); Zas.enPantalla(true) }
     override fun onStop() { super.onStop(); if (!isChangingConfigurations) Zas.enPantalla(false) }
 
