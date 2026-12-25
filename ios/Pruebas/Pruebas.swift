@@ -39,4 +39,16 @@ final class Pruebas: XCTestCase {
         XCTAssert(app.buttons["Abrir el álbum"].waitForExistence(timeout: 8)); foto("13-album"); app.buttons["Abrir el álbum"].tap(); Thread.sleep(forTimeInterval: 2); foto("14-album-abierto")
         XCTAssert(app.buttons["Cerrar álbum"].exists, "no se abrió el álbum")
     }
+    func test6Ubicar() {
+        continueAfterFailure = true; abre([:]); let u = app.buttons["Ubicar aparatos"]; XCTAssert(u.waitForExistence(timeout: 15)); Thread.sleep(forTimeInterval: 3); u.tap()
+        let c = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Está cerca'")).firstMatch; XCTAssert(c.waitForExistence(timeout: 10), "no sale en la lista"); foto("15-aparatos"); c.tap()
+        let s = app.buttons["Sonar"]; XCTAssert(s.waitForExistence(timeout: 8)); foto("16-ubicar"); s.tap()
+        let k = app.buttons["Callar"]; XCTAssert(k.waitForExistence(timeout: 12), "no sonó"); Thread.sleep(forTimeInterval: 0.6); foto("17-sonando"); k.tap()
+        app.buttons["Más"].tap(); let p = app.buttons["Probar la conexión"]; XCTAssert(p.waitForExistence(timeout: 6)); p.tap(); XCTAssert(hay("mismo Wi-Fi", 15), "la prueba de conexión no terminó"); Thread.sleep(forTimeInterval: 1); foto("18-probar")
+    }
+    /// La compu, que es de confianza, hace sonar a este iPhone.
+    func test7Timbre() {
+        continueAfterFailure = true; abre(["ZAS_CONFIAR": (try? String(contentsOfFile: "/tmp/id-timbre", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""]); Thread.sleep(forTimeInterval: 3); FileManager.default.createFile(atPath: "/tmp/listo-timbre", contents: nil)
+        let b = app.buttons["Aquí está"]; XCTAssert(b.waitForExistence(timeout: 30), "no sonó"); foto("19-timbre"); b.tap(); Thread.sleep(forTimeInterval: 1.5); XCTAssertFalse(b.exists)
+    }
 }

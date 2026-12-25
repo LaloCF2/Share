@@ -8,6 +8,8 @@ struct Pendiente: Codable, Identifiable, Equatable { struct Cosa: Codable, Equat
 /// Lo que se recuerda entre una vez y otra: conocidos, lo que está en espera, enlaces y Nimbo.
 struct Recuerdos: Codable {
     var conocidos: [Persona] = [], espera: [Pendiente] = [], enlaces: [Enlace] = [], nimbo: Nimbo?
+    /// Opcional para poder leer lo guardado por versiones anteriores.
+    var vistos: [String: Visto]?
     private static var u: URL { Guardado.interno.appendingPathComponent("recuerdos.json") }
     static func espera(_ x: String) -> URL { Guardado.interno.appendingPathComponent("espera/" + x) }
     static func leer() -> Recuerdos { (try? JSONDecoder().decode(Recuerdos.self, from: Data(contentsOf: u))) ?? Recuerdos() }

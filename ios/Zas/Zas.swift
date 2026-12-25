@@ -1,4 +1,5 @@
 import Combine
+import CoreLocation
 import CryptoKit
 import Network
 import Photos
@@ -38,6 +39,12 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     @Published var recuerdos = Recuerdos.leer() { didSet { recuerdos.guardar() } }
     @Published var enlaceListo: Enlace?
     let nube = Enlaces()
+    @Published var sonando: String?
+    /// Otro aparato de confianza está buscando este iPhone.
+    @Published var timbre: Timbre?
+    private var tareaSonar: Task<Void, Never>?
+    /// Fuera de @Published a propósito: cambia varias veces por segundo y solo lo mira la pantalla de ubicar.
+    var senales: [String: Senal] = [:]
     private var origenes: [String: [String]] = [:], enCamino: Set<String> = [], intentos: [String: Date] = [:], vuelta = 0
     @Published var pagina = 0
     /// Cambia cada décima mientras algo se mueve.
@@ -64,7 +71,8 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         vecinos.estorbo = { [weak self] e in Task { @MainActor in self?.estorbo = e } }
         radio.vi = { [weak self] e in self?.vi(e) }; radio.mensaje = { [weak self] c, m in self?.mensaje(c, m) }
         radio.conozco = { [weak self] k in self?.equipos[k] }
-        radio.ficha = { [weak self] in guard let s = self else { return Data() }; return json(["i": s.nodo.yo.id, "n": String(s.nombre.prefix(40)), "k": Zas.tipo, "p": s.nodo.puerto, "a": Array(Red.direcciones().prefix(3))] as Obj) }
+        radio.senal = { [weak self] i, r in self?.senales[String(i.prefix(12)), default: Senal()].llega(r) }; radio.entra = { [weak self] t in self?.nodo.entrar(t) }
+        radio.ficha = { [weak self] in guard let s = self else { return Data() }; return json(["i": s.nodo.yo.id, "n": String(s.nombre.prefix(40)), "k": Zas.tipo, "p": s.nodo.puerto, "a": Array(Red.direcciones().prefix(3)), "v": 3, "w": Red.wifiPrendido, "l": s.radio.psm] as Obj) }
     }
 
     // MARK: Vida de la app
@@ -86,9 +94,9 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         } else { dormir() }
     }
     private func dormir() { guard activo else { return }; activo = false; limpia?.invalidate(); vecinos.parar(); radio.apagar(); nodo.apagar(); equipos = equipos.filter { $0.value.porQr } }
-    private func reanunciar() { if ven != .nadie, !nodo.anunciado, !hayVivos, entrante == nil, !webAbierta { nodo.encender(anunciar: true) {} } }
+    private func reanunciar() { if ven != .nadie, !nodo.anunciado, !hayVivos, entrante == nil, !webAbierta, vuelta % 3 == 0 { nodo.reanunciar() } }
     private func limpiar() {
-        reanunciar(); vuelta += 1; if vuelta % 4 == 1 { buscarNimbo() }
+        vuelta += 1; reanunciar(); if vuelta % 4 == 1 { buscarNimbo() }
         if recuerdos.enlaces.contains(where: { !$0.vivo }) { recuerdos.enlaces.removeAll { !$0.vivo } }
         // Los que entraron por QR no avisan cuando se van: se les toca la puerta de vez en cuando
         if vuelta % 3 == 0 { for e in equipos.values where e.porQr && e.punto == nil && e.ble == nil && !traspasos.contains(where: { $0.estado.vivo && $0.con.id == e.id }) { let l = e.ips.compactMap { Red.punto($0, e.puerto) }; Task { if let c = try? await Red.conectar(l, limite: 2) { c.cancel() } else { equipos[e.clave] = nil } } } }
@@ -100,7 +108,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
 
     func vi(_ e: Equipo) {
         guard e.clave != nodo.yo.id.prefix(12), bloqueados[e.id] == nil else { return }
-        defer { if let x = equipos[e.clave] { aparecio(x) } }
+        defer { if let x = equipos[e.clave] { aparecio(x); mirar(x) } }
         guard var v = equipos[e.clave] else { withAnimation(.spring(response: 0.5, dampingFraction: 0.65)) { equipos[e.clave] = e }; return }
         if e.id.count > v.id.count { v.id = e.id }; if !e.nombre.isEmpty { v.nombre = e.nombre }; if !e.tipo.isEmpty { v.tipo = e.tipo }
         if e.punto != nil { v.punto = e.punto }; if !e.ips.isEmpty { v.ips = Array(NSOrderedSet(array: e.ips + v.ips).array.compactMap { $0 as? String }.prefix(6)) }; if e.puerto > 0 { v.puerto = e.puerto }
@@ -182,36 +190,121 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
             if let g = alFinal { while t.estado.vivo { try? await Task.sleep(nanoseconds: 300_000_000) }; g(t) }
         }
     }
-    private func llamar(_ o: Equipo, _ t: Traspaso) async throws -> Canal {
+    /// Lo que pesa hasta esto cabe rápido por Bluetooth: no vale la pena cambiar a nadie de red.
+    private let chico: Int64 = 1_000_000
+
+    /// Busca el mejor camino, en este orden: el Wi-Fi que ya comparten (tocando de este lado y luego del otro), Bluetooth si es algo chico
+    /// o alguien tiene apagado el Wi-Fi, y hasta el final la red directa que arma el Android. Sin [t] es para hacer sonar: nunca cambia de red.
+    private func llamar(_ o: Equipo, _ t: Traspaso?) async throws -> Canal {
         let e = equipos[o.clave] ?? o; let id = e.id.count == 16 ? e.id : nil
-        var l: [NWEndpoint] = e.ips.compactMap { Red.punto($0, e.puerto) }; if let p = e.punto { l.insert(p, at: 0) }
-        if !l.isEmpty, let c = try? await nodo.llamar(l, id: id) { return c }
-        guard let b = e.ble else { throw Falla.red("no contesta") }
-        // No comparten Wi-Fi: por Bluetooth se ponen de acuerdo y el Android arma una red directa
-        let k = try await radio.enlazar(b); defer { radio.soltar(b) }
-        let f = try await k.leer(Radio.fichaU), ips = f["a"] as? [String] ?? []
-        if ips.contains(where: { !e.ips.contains($0) }), let c = try? await nodo.llamar(ips.compactMap { Red.punto($0, Int(f.n("p"))) }, id: id) { return c }
-        if ["iphone", "ipad"].contains(f.s("k") ?? e.tipo) { throw Falla.puente("No se alcanza a \(e.nombre). Enciendan el Wi-Fi en los dos, aunque no se conecten a ninguna red") }
+        func directo(_ l: [NWEndpoint], _ seg: Double, _ de: String) async -> Canal? {
+            guard !l.isEmpty else { return nil }
+            do { let c = try await nodo.llamar(l, id: id, limite: seg); Bitacora.pon("por el mismo Wi-Fi con \(e.nombre)"); return c } catch { Bitacora.pon("Wi-Fi \(de): \(error.localizedDescription)"); return nil }
+        }
+        func sigue() throws { if t?.cancelado == true { throw Falla.alto(porElOtro: false) }; try Task.checkCancellation() }
+        var l: [NWEndpoint] = Red.direcciones().isEmpty ? [] : e.ips.compactMap { Red.punto($0, e.puerto) }; if let p = e.punto { l.insert(p, at: 0) }
+        if let c = await directo(l, e.punto != nil || e.porQr || Red.misma(e.ips) ? 3 : 1, "\(e.ips) puerto \(e.puerto)") { return c }; try sigue()
+        for _ in 0..<12 where (equipos[o.clave]?.ble ?? e.ble) == nil { try await Task.sleep(nanoseconds: 250_000_000) }
+        guard let b = equipos[o.clave]?.ble ?? e.ble else { throw Falla.red("no contesta") }
+
+        let k = try await radio.enlazar(b); var queda = false; defer { if !queda { radio.soltar(b) } }
+        // Por Bluetooth se preguntan dónde están de verdad: la dirección o el puerto pudieron cambiar
+        let f = try await k.leer(Radio.fichaU), ips = (f["a"] as? [String] ?? []).filter(Red.privada), pu = Int(f.n("p")), v = f.n("v"), psm = Int(f.n("l")), suWifi = (f["w"] as? Bool) != false, misma = Red.misma(ips), mias = Red.direcciones()
+        Bitacora.pon("Bluetooth con \(e.nombre): \(ips) puerto \(pu), versión \(v), Wi-Fi \(suWifi ? "encendido" : "apagado"), tubo \(psm); yo \(mias)")
+        if let i = id, pu > 0 { vi(Equipo(id: i, nombre: "", tipo: "", ips: ips, puerto: pu)) }; try sigue()
+        if !ips.isEmpty, !mias.isEmpty {
+            if let c = await directo(ips.compactMap { Red.punto($0, pu) }, misma ? 3 : 1, "\(ips) puerto \(pu)") { return c }; try sigue()
+            if v >= 3, nodo.puerto > 0 { // No lo alcanzo: que me llame él, que muchas veces de aquel lado sí se puede
+                let tok = azar(8).hex, x = nodo.esperarLlamada(tok); defer { nodo.olvidarLlamada(tok) }
+                if (try? await k.escribir(["t": "ven", "a": Array(mias.prefix(3)), "p": nodo.puerto, "k": tok, "i": nodo.yo.id])) != nil, let c = await x.esperar(misma ? 8 : 2.5) { if id == nil || c.idOtro == id { Bitacora.pon("\(e.nombre) llamó de regreso"); return c }; c.cerrar() }
+                Bitacora.pon("tampoco pudo llamar de regreso"); try sigue()
+            }
+        }
+        func porBt() async throws -> Canal {
+            let x = try await k.tubo(psm) { [radio] in radio.soltar(b) }; queda = true
+            do { let c = try await nodo.porTubo(x, id: id); Bitacora.pon("por Bluetooth"); if let t = t { vigilar(t, c, k, o.clave) }; return c } catch { x.cancel(); throw error }
+        }
+        guard let t = t else { if psm > 0 { return try await porBt() }; throw Falla.red("no contesta") }
+        let mio = Red.wifiPrendido, esIphone = ["iphone", "ipad"].contains(f.s("k") ?? e.tipo)
+        if psm > 0, t.total <= chico || !mio || !suWifi || esIphone {
+            do { return try await porBt() } catch { Bitacora.pon("Bluetooth: \(error.localizedDescription)"); try sigue(); throw Falla.puente("Se cortó el Bluetooth. Acérquenlos un poco más, o enciendan el Wi-Fi en los dos") }
+        }
+        if esIphone { throw Falla.puente("No se alcanza a \(e.nombre). Enciendan el Wi-Fi en los dos, aunque no se conecten a ninguna red") }
+        if !mio || !suWifi { throw Falla.puente("Enciende el Wi-Fi de \(mio ? e.nombre : "este iPhone"): ese Android no sabe pasarlo solo por Bluetooth") }
+        aviso = misma ? "Tu Wi-Fi no deja que los aparatos se vean entre ellos. Se conectan directo" : "No están en el mismo Wi-Fi. Se conectan directo"
+        do { return try await redDirecta(k, e, id, t) } catch {
+            Bitacora.pon("red directa: \(error.localizedDescription)"); guard psm > 0, !t.cancelado, case .puente? = error as? Falla else { throw error }
+            aviso = "Va por Bluetooth, más lento"; return try await porBt()
+        }
+    }
+    private func redDirecta(_ k: EnlaceBle, _ e: Equipo, _ id: String?, _ t: Traspaso) async throws -> Canal {
         t.estado = .esperando; cambio(t)
-        try await k.escribir(["t": "pide", "i": nodo.yo.id, "n": String(nombre.prefix(30)), "q": String(resumen(t.items).prefix(40)), "b": t.total])
+        try await k.escribir(["t": "pide", "i": nodo.yo.id, "n": String(nombre.prefix(30)), "q": String(resumen(t.items).prefix(40)), "b": t.total, "v": 3])
         for _ in 0..<80 {
             try await Task.sleep(nanoseconds: 1_000_000_000); if t.cancelado { throw Falla.alto(porElOtro: false) }
             guard let r = try? await k.leer(Radio.redU) else { continue }
-            if r.n("no") == 1 { throw Falla.rechazo("rechazo") }
+            if r.n("no") == 1 { throw Falla.rechazo("rechazo") }; if r.n("no") == 2 { throw Falla.puente("\(e.nombre) no pudo armar la red directa") }
             if let s = r.s("s"), let c = r.s("c"), let h = r.s("h"), let pt = Red.punto(h, Int(r.n("p"))) {
                 try await Puente.unir(s, c) { m in self.redManual = m }; defer { redManual = nil }
-                for i in 0..<30 { if t.cancelado { break }; if let x = try? await nodo.llamar([pt], id: id) { ultimaRed = s; return x }; if i > 6 && redManual == nil { break }; try await Task.sleep(nanoseconds: 1_000_000_000) }
+                for i in 0..<30 { if t.cancelado { break }; if let x = try? await nodo.llamar([pt], id: id) { ultimaRed = s; x.via = "directa"; return x }; if i > 6 && redManual == nil { break }; try await Task.sleep(nanoseconds: 1_000_000_000) }
                 Puente.salir(s); throw Falla.puente("No se pudo entrar a la red directa de \(e.nombre)")
             }
         }
         throw Falla.puente("\(e.nombre) no contestó")
     }
+    /// Mientras algo va por Bluetooth se revisa si ya comparten Wi-Fi: en cuanto se pueda, el envío se cambia solo y sigue donde iba.
+    private func vigilar(_ t: Traspaso, _ c: Canal, _ k: EnlaceBle, _ clave: String) {
+        Task { while t.estado.vivo {
+            try? await Task.sleep(nanoseconds: 4_000_000_000); if let a = t.canal, a !== c { return }
+            guard t.estado == .pasando, !t.quieto, !t.cortado, t.total - t.hecho > 600_000, !Red.direcciones().isEmpty else { continue }
+            let f = try? await k.leer(Radio.fichaU), e = equipos[clave], ips = (f?["a"] as? [String] ?? []).filter(Red.privada), p = Int(f?.n("p") ?? 0)
+            var l = ips.compactMap { Red.punto($0, p) }; if let x = e?.punto { l.append(x) }; guard !l.isEmpty, let x = try? await Red.conectar(l, limite: 2) else { continue }; x.cancel()
+            if let e = e, !ips.isEmpty { vi(Equipo(id: e.id, nombre: "", tipo: "", ips: ips, puerto: p)) }; Bitacora.pon("ya hay Wi-Fi en común: se cambia"); aviso = "Ya comparten Wi-Fi: sigue más rápido"; nodo.mejorar(t); return
+        } }
+    }
+
+    // MARK: Ubicar
+
+    func hacerSonar(_ e: Equipo) { dejarDeSonar(); sonando = "llamando"; tareaSonar = nodo.sonar({ try await self.llamar(e, nil) }) { [weak self] x in Bitacora.pon("timbre: \(x)"); self?.sonando = x } }
+    func dejarDeSonar() { tareaSonar?.cancel(); tareaSonar = nil; sonando = nil }
+    /// La última vez que se vio a cada conocido. El lugar es el de este iPhone en ese momento y solo se guarda aquí.
+    private func mirar(_ e: Equipo) {
+        guard e.id.count == 16, confianza[e.id] != nil || recuerdos.conocidos.contains(where: { $0.id == e.id }) else { return }
+        let v = recuerdos.vistos?[e.id]; if let x = v, Date().timeIntervalSince(x.t) < 30 { return }
+        var n = Visto(t: Date()); if let a = Lugares.yo.fresco { n.la = a.latitude; n.lo = a.longitude } else if let x = v, x.la != nil, Date().timeIntervalSince(x.t) < 600 { n.la = x.la; n.lo = x.lo }
+        var m = recuerdos.vistos ?? [:]; m[e.id] = n; recuerdos.vistos = m
+        if p.bool(forKey: "recordar"), Lugares.yo.fresco == nil { Lugares.yo.buscar { [weak self] c in self?.anotar(c, [e.id]) } }
+    }
+    private func anotar(_ c: CLLocationCoordinate2D, _ l: [String]) { var m = recuerdos.vistos ?? [:]; for i in l { m[i]?.la = c.latitude; m[i]?.lo = c.longitude }; recuerdos.vistos = m }
+    /// Al dar permiso se anota el lugar de los que ya están a la vista.
+    func anotarYa() { let l = equipos.values.map(\.id); Lugares.yo.buscar { [weak self] c in self?.anotar(c, l) } }
+
+    /// Revisa paso por paso cómo está la conexión con otro aparato.
+    func probar(_ o: Equipo, _ dice: @escaping (Bool, String) -> Void) async {
+        func di(_ b: Bool, _ t: String) { Bitacora.pon((b ? "bien: " : "mal: ") + t); dice(b, t) }
+        let mias = Red.direcciones(), e = equipos[o.clave] ?? o; di(!mias.isEmpty, mias.first.map { "Este iPhone está en un Wi-Fi (\($0))" } ?? (Red.wifiPrendido ? "Este iPhone tiene el Wi-Fi encendido, pero sin red" : "Este iPhone tiene el Wi-Fi apagado"))
+        if estorbo != nil { di(false, "Falta permitir la red local: Ajustes, Zas, Red local") }
+        func alcanza(_ l: [NWEndpoint]) async -> Bool { guard !l.isEmpty, let c = try? await Red.conectar(l, limite: 2) else { return false }; c.cancel(); return true }
+        let rapido = await alcanza((e.punto.map { [$0] } ?? []) + (mias.isEmpty ? [] : e.ips.compactMap { Red.punto($0, e.puerto) })); if rapido { di(true, "Se alcanzan por el mismo Wi-Fi") }
+        guard let b = e.ble else { di(false, rapido ? "No se siente su Bluetooth, pero por Wi-Fi sí jala" : "No se siente su Bluetooth. Abre Zas en el otro y revisa que los dos lo tengan encendido"); return }
+        do { let k = try await radio.enlazar(b); defer { radio.soltar(b) }; let f = try await k.leer(Radio.fichaU); di(true, "El Bluetooth contesta"); let ips = (f["a"] as? [String] ?? []).filter(Red.privada)
+            if f.n("v") < 3 { di(false, "\(e.nombre) tiene una versión vieja de Zas. Actualízala") }
+            if !rapido { if (f["w"] as? Bool) == false { di(false, "\(e.nombre) tiene el Wi-Fi apagado") } else if ips.isEmpty { di(false, "\(e.nombre) no está en ningún Wi-Fi") } else if !mias.isEmpty {
+                if !Red.misma(ips) { di(false, "Están en redes distintas (\(mias[0]) y \(ips[0]))") } else if await alcanza(ips.compactMap { Red.punto($0, Int(f.n("p"))) }) { di(true, "Se alcanzan por el mismo Wi-Fi") } else { di(false, "Están en el mismo Wi-Fi, pero el módem no deja que se vean. Busca “aislamiento de clientes” o si es red de invitados") } } }
+            di(f.n("l") > 0, f.n("l") > 0 ? "Puede mandar por Bluetooth sin Wi-Fi" : "No puede mandar solo por Bluetooth") } catch { di(false, "El Bluetooth no contestó. Acérquenlos") }
+    }
+
     private var ultimaRed: String?
 
     // MARK: Lo que llega por Bluetooth
 
+    private var regresos = 0
     private func mensaje(_ central: UUID, _ m: Obj) {
-        guard let id = m.s("i"), id.count == 16, bloqueados[id] == nil, ven != .nadie, m.s("t") == "unete" else { return }
+        guard let id = m.s("i"), id.count == 16, bloqueados[id] == nil, ven != .nadie else { return }
+        // Nos busca y no nos alcanza por el Wi-Fi: le llamamos nosotros. La pregunta de aceptar viene después, como siempre
+        if m.s("t") == "ven" { let ips = (m["a"] as? [String] ?? []).filter(Red.privada).prefix(3); guard !ips.isEmpty, regresos < 3, let k = m.s("k") else { return }; regresos += 1
+            Task { do { try await nodo.regresar(Array(ips), Int(m.n("p")), id: id, tok: k) } catch { Bitacora.pon("regreso a \(ips): \(error.localizedDescription)") }; regresos -= 1 }; return }
+        guard m.s("t") == "unete" else { return }
         if pedido != nil || entrante != nil || (ven == .confianza && confianza[id] == nil) { radio.respuestas[central] = ["no": 1]; return }
         radio.respuestas[central] = [:]; let n = String((m.s("n") ?? "Alguien").prefix(30)), q = String((m.s("q") ?? "algo").prefix(40)), b = m.n("b")
         let una = UnaVez()
@@ -219,7 +312,9 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
             guard una.va(), let s = self else { return }; s.pedido = nil; if !si { s.radio.respuestas[central] = ["no": 1]; return }
             Task { let red = m.s("s") ?? ""
                 do { try await Puente.unir(red, m.s("c") ?? "") { s.redManual = $0 }
-                    try await s.nodo.unirse(m.s("h") ?? "", Int(m.n("p")), id: id, tok: m.s("k") ?? "", bytes: b, intentos: s.redManual == nil ? 8 : 40) } catch { s.radio.respuestas[central] = ["no": 1]; s.aviso = error.localizedDescription }
+                    try await s.nodo.unirse(m.s("h") ?? "", Int(m.n("p")), id: id, tok: m.s("k") ?? "", bytes: b, intentos: s.redManual == nil ? 8 : 40) } catch {
+                    // Ya dijo que sí: si por la red no se pudo, que entre por Bluetooth sin volver a preguntar
+                    Bitacora.pon("puente: \(error.localizedDescription)"); s.nodo.darPase(id, b); s.radio.respuestas[central] = ["no": 2]; if m.n("v") < 3 || s.radio.psm == 0 { s.aviso = error.localizedDescription } }
                 s.redManual = nil; Puente.salir(red) }
         }
         pedido = p; UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -231,6 +326,9 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     var hayVivos: Bool { traspasos.contains { $0.estado.vivo } }
     func decidir(_ id: String) -> Bool? { if bloqueados[id] != nil { return false }; if confianza[id] != nil { return true }; return ven == .confianza || ven == .nadie ? false : nil }
     func oferta(_ e: Entrante) { if entrante != nil { e.responder(false); return }; entrante = e; UINotificationFeedbackGenerator().notificationOccurred(.success); if UIApplication.shared.applicationState != .active { notificar("\(e.traspaso.con.nombre) quiere mandarte algo", resumen(e.traspaso.items)) } }
+    func conocido(_ p: Persona, _ ip: String, _ puerto: Int) { if Red.misma([ip]) { vi(Equipo(id: p.id, nombre: p.nombre, tipo: p.tipo, ips: [ip], puerto: puerto, porQr: true)) } }
+    func suena(_ t: Timbre) -> Bool { guard confianza[t.con.id] != nil, bloqueados[t.con.id] == nil, timbre == nil else { return false }; timbre = t; Alarma.yo.sonar(); if UIApplication.shared.applicationState != .active { notificar("\(t.con.nombre) busca este iPhone", "Abre Zas para que deje de sonar") }; return true }
+    func callo(_ t: Timbre) { if timbre === t { timbre = nil }; Alarma.yo.callar() }
     func ofertaTerminada(_ e: Entrante) { if entrante === e { entrante = nil } }
     func cambio(_ t: Traspaso) {
         if !traspasos.contains(where: { $0 === t }) { traspasos.append(t); if traspasos.count > 40 { traspasos.removeFirst() } }

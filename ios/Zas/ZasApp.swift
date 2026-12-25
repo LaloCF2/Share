@@ -40,10 +40,11 @@ struct Raiz: View {
     /// La pregunta de AirDrop: una tarjeta al centro, encima de lo que haya.
     @ViewBuilder private var capa: some View {
         ZStack {
-            if z.entrante != nil || z.pedido != nil { Color.black.opacity(0.35).ignoresSafeArea().transition(.opacity) }
-            if let e = z.entrante { Oferta(e: e).id(e.id).transition(.scale(scale: 0.86).combined(with: .opacity)) }
+            if z.entrante != nil || z.pedido != nil || z.timbre != nil { Color.black.opacity(0.35).ignoresSafeArea().transition(.opacity) }
+            if let t = z.timbre { TimbreV(t: t).id(t.id).transition(.scale(scale: 0.86).combined(with: .opacity)) }
+            else if let e = z.entrante { Oferta(e: e).id(e.id).transition(.scale(scale: 0.86).combined(with: .opacity)) }
             else if let p = z.pedido { PedidoV(p: p).id(p.id).transition(.scale(scale: 0.86).combined(with: .opacity)) }
-        }.animation(.spring(response: 0.38, dampingFraction: 0.78), value: z.entrante?.id).animation(.spring(response: 0.38, dampingFraction: 0.78), value: z.pedido?.id)
+        }.animation(.spring(response: 0.38, dampingFraction: 0.78), value: z.entrante?.id).animation(.spring(response: 0.38, dampingFraction: 0.78), value: z.pedido?.id).animation(.spring(response: 0.38, dampingFraction: 0.78), value: z.timbre?.id)
     }
 }
 
@@ -63,6 +64,7 @@ enum Prueba {
     static func preparar() { let e = ProcessInfo.processInfo.environment
         if e["ZAS_LISTO"] == "1" { UserDefaults.standard.set(true, forKey: "bienvenido"); UserDefaults.standard.set("iPhone de prueba", forKey: "nombre"); UserDefaults.standard.set(false, forKey: "fotos") }
         if let a = e["ZAS_ARCHIVOS"] { Task { @MainActor in Zas.yo.bandeja = a.split(separator: ":").compactMap { Fuente.archivo(URL(fileURLWithPath: String($0))) } } }
+        if let i = e["ZAS_CONFIAR"], i.count == 16 { Task { @MainActor in Zas.yo.confianza[i] = "Compu de prueba" } }
         if let u = e["ZAS_CONECTAR"].flatMap({ URL(string: $0) }) { Task { @MainActor in try? await Task.sleep(nanoseconds: 2_000_000_000); Zas.yo.conectar(u) } } }
 }
 #endif

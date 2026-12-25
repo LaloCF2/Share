@@ -1,8 +1,8 @@
 import SwiftUI
 
 struct Compartir: View {
-    @EnvironmentObject var z: Zas; @Environment(\.horizontalSizeClass) private var ancho; @State private var detalle: Equipo?; @State private var para: Equipo?; @State private var hoja: Hoja?
-    enum Hoja: String, Identifiable { case enlazar, album; var id: String { rawValue } }
+    @EnvironmentObject var z: Zas; @Environment(\.horizontalSizeClass) private var ancho; @State private var detalle: Equipo?; @State private var para: Equipo?; @State private var hoja: Hoja?; @State private var busca: Equipo?
+    enum Hoja: String, Identifiable { case enlazar, album, ubicar; var id: String { rawValue } }
     private var lista: [Equipo] { z.equipos.values.sorted { let a = z.confianza[$0.id] != nil, b = z.confianza[$1.id] != nil; return a != b ? a : $0.nombre.localizedCompare($1.nombre) == .orderedAscending } }
     var body: some View {
         ScrollView { VStack(alignment: .leading, spacing: 26) {
@@ -19,9 +19,11 @@ struct Compartir: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) { Menu { Picker("¿Quién te ve?", selection: $z.ven) { ForEach(Ven.allCases) { Text($0.titulo).tag($0) } } } label: { Label("Te ven: \(z.ven.titulo)", systemImage: z.ven == .nadie ? "eye.slash" : z.ven == .confianza ? "person.crop.circle.badge.checkmark" : "eye") } }
             ToolbarItem(placement: .navigationBarTrailing) { if z.equipos.values.contains(where: { z.confianza[$0.id] != nil }) { Button { z.pasarCopiado() } label: { Label("Pasar lo copiado a mis aparatos", systemImage: "doc.on.clipboard") } } }
+            ToolbarItem(placement: .navigationBarTrailing) { Button { hoja = .ubicar } label: { Label("Ubicar aparatos", systemImage: "location.circle") } }
             ToolbarItem(placement: .navigationBarTrailing) { Button { Elegir.qr { z.conectar($0) } } label: { Label("Escanear un QR de Zas", systemImage: "qrcode.viewfinder") } }
         }
-        .sheet(item: $hoja) { h in Group { if h == .album { AlbumV() } else { EnlazarV() } }.environmentObject(z).tint(.jamaica) }
+        .sheet(item: $hoja) { h in Group { if h == .album { AlbumV() } else if h == .ubicar { AparatosV() } else { EnlazarV() } }.environmentObject(z).tint(.jamaica) }
+        .background(EmptyView().fullScreenCover(item: $busca) { UbicarV(e0: $0).environmentObject(z) })
         .sheet(item: $detalle) { Detalle(e: $0).environmentObject(z).tint(.jamaica) }
         .sheet(item: $para) { e in NavigationView { ScrollView { Opciones(para: e, cerrar: { para = nil }).padding(20) }.navigationTitle("Para \(e.nombre)").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { para = nil } } } }.navigationViewStyle(.stack).environmentObject(z).tint(.jamaica).media() }
     }
@@ -49,7 +51,7 @@ struct Compartir: View {
         }.padding(18).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
-    private func uno(_ e: Equipo, _ lado: CGFloat) -> some View { Persona_(e: e, lado: lado) { z.bandeja.isEmpty ? (para = e) : z.enviar(e, z.bandeja) } detalle: { detalle = e }.transition(.scale.combined(with: .opacity)) }
+    private func uno(_ e: Equipo, _ lado: CGFloat) -> some View { Persona_(e: e, lado: lado) { z.bandeja.isEmpty ? (para = e) : z.enviar(e, z.bandeja) } detalle: { detalle = e } ubicar: { busca = e }.transition(.scale.combined(with: .opacity)) }
     @ViewBuilder private var personas: some View {
         if lista.isEmpty {
             ZStack { Aros(); VStack(spacing: 6) {
@@ -69,7 +71,7 @@ struct Compartir: View {
 extension View { @ViewBuilder func media() -> some View { if #available(iOS 16, *) { presentationDetents([.medium, .large]) } else { self } } }
 
 private struct Persona_: View {
-    @EnvironmentObject var z: Zas; let e: Equipo, lado: CGFloat, tocar: () -> Void, detalle: () -> Void
+    @EnvironmentObject var z: Zas; let e: Equipo, lado: CGFloat, tocar: () -> Void, detalle: () -> Void, ubicar: () -> Void
     private var t: Traspaso? { _ = z.pulso; return z.traspasos.last { $0.con.id.prefix(12) == e.clave && ($0.estado.vivo || Date().timeIntervalSince($0.fin ?? .distantPast) < 2.6) } }
     var body: some View {
         let t = self.t
@@ -78,7 +80,7 @@ private struct Persona_: View {
             Text(e.nombre).font(.footnote.weight(.medium)).lineLimit(2).multilineTextAlignment(.center).foregroundStyle(.primary)
             Text(texto(t)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
         }.frame(maxWidth: .infinity) }.buttonStyle(Hundir())
-        .contextMenu { Button { detalle() } label: { Label("Opciones", systemImage: "slider.horizontal.3") }; Button { z.confianza[e.id] = z.confianza[e.id] == nil ? e.nombre : nil } label: { Label(z.confianza[e.id] == nil ? "De confianza" : "Quitar de confianza", systemImage: "checkmark.seal") } }
+        .contextMenu { if e.tipo != "nube" { Button { ubicar() } label: { Label("Ubicar", systemImage: "location.circle") } }; Button { detalle() } label: { Label("Opciones", systemImage: "slider.horizontal.3") }; Button { z.confianza[e.id] = z.confianza[e.id] == nil ? e.nombre : nil } label: { Label(z.confianza[e.id] == nil ? "De confianza" : "Quitar de confianza", systemImage: "checkmark.seal") } }
     }
     private func texto(_ t: Traspaso?) -> String { if t?.pausado == true { return "En pausa" }; switch t?.estado { case nil: return e.tipo == "nube" ? "Tu nube" : e.punto != nil || e.porQr ? "Cerca" : "Bluetooth"; case .conectando: return "Conectando"; case .esperando: return "Esperando"; case .pasando: return "\(Int((t?.fraccion ?? 0) * 100)) %"; case .listo: return "Enviado"; default: return "No pasó" } }
 }
@@ -93,10 +95,11 @@ private struct Curso: View {
                 if t.estado.vivo { Button { z.cancelar(t) } label: { Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.hierarchical) }.accessibilityLabel("Cancelar") }
                 else if t.estado == .listo, t.items.count == 1 { Button(t.items[0].c == "texto" ? "Copiar" : "Abrir") { Acciones.abrir(t.items[0], t.lugares[0]) }.font(.body.weight(.semibold)) } }
             if t.estado == .pasando { ProgressView(value: t.fraccion).animation(.linear(duration: 0.2), value: t.fraccion) }
+            if t.estado == .pasando, t.via == "bluetooth", t.total - t.hecho > 1_500_000 { Text(Red.wifiPrendido ? "Por Bluetooth va lento. Entren los dos al mismo Wi-Fi y se cambia solo." : "Por Bluetooth va lento. Enciende el Wi-Fi y se cambia solo.").font(.footnote).foregroundStyle(.secondary) }
         }.padding(18).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
-    private var titulo: String { let n = t.con.nombre; switch t.estado { case .listo: return "Llegó de \(n)"; case .conectando: return "Conectando con \(n)"; case .esperando: return "Esperando a que \(n) acepte"; case .pasando: return t.pausaOtro ? "\(n) lo pausó" : t.pausaMia ? "En pausa" : (t.con.tipo == "enlace" ? "Subiendo " : t.envia ? "Mandando a " : "Recibiendo de ") + n; default: return t.error ?? "No pasó" } }
-    private var detalle: String { switch t.estado { case .pasando: return t.pausado ? "\(peso(t.hecho)) de \(peso(t.total))" : ["\(peso(t.hecho)) de \(peso(t.total))", t.velocidad > 0 ? "\(peso(t.velocidad))/s" : "", cuanto(t.faltan)].filter { !$0.isEmpty }.joined(separator: ", "); case .esperando: return t.pin.map { "Debe ver el código \($0)" } ?? resumen(t.items); default: return resumen(t.items) } }
+    private var titulo: String { let n = t.con.nombre; switch t.estado { case .listo: return "Llegó de \(n)"; case .conectando: return "Conectando con \(n)"; case .esperando: return "Esperando a que \(n) acepte"; case .pasando: return t.cortado ? "Volviendo a conectar con \(n)" : t.pausaOtro ? "\(n) lo pausó" : t.pausaMia ? "En pausa" : (t.con.tipo == "enlace" ? "Subiendo " : t.envia ? "Mandando a " : "Recibiendo de ") + n; default: return t.error ?? "No pasó" } }
+    private var detalle: String { switch t.estado { case .pasando: return t.pausado ? "\(peso(t.hecho)) de \(peso(t.total))" : ["\(peso(t.hecho)) de \(peso(t.total))", t.velocidad > 0 ? "\(peso(t.velocidad))/s" + (t.via == "bluetooth" ? " por Bluetooth" : "") : "", cuanto(t.faltan)].filter { !$0.isEmpty }.joined(separator: ", "); case .esperando: return t.pin.map { "Debe ver el código \($0)" } ?? resumen(t.items); default: return resumen(t.items) } }
 }
 extension Zas { func cancelar(_ t: Traspaso) { nodo.cancelar(t) } }
 

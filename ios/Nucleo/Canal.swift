@@ -59,7 +59,7 @@ enum Red {
 
     static func arrancar(_ c: NWConnection, limite: Double) async throws {
         let q = DispatchQueue(label: "zas.con", qos: .userInitiated)
-        try await withCheckedThrowingContinuation { (k: CheckedContinuation<Void, Error>) in
+        try await withTaskCancellationHandler { try await withCheckedThrowingContinuation { (k: CheckedContinuation<Void, Error>) in
             let una = UnaVez()
             c.stateUpdateHandler = { s in
                 switch s {
@@ -71,12 +71,19 @@ enum Red {
             }
             c.start(queue: q)
             q.asyncAfter(deadline: .now() + limite) { if una.va() { c.cancel(); k.resume(throwing: Falla.red("no contesta")) } }
-        }
+        } } onCancel: { c.cancel() }
     }
-    /// Prueba cada camino hasta que uno conteste.
-    static func conectar(_ e: [NWEndpoint], limite: Double) async throws -> NWConnection {
-        for x in e { let c = NWConnection(to: x, using: parametros()); do { try await arrancar(c, limite: limite); return c } catch { continue } }
-        throw Falla.red("no contesta")
+    /// Prueba todos los caminos a la vez e insiste cada segundo: un teléfono con el Wi-Fi dormido puede no contestar a la primera.
+    static func conectar(_ e: [NWEndpoint], limite: Double) async throws -> NWConnection { try await carrera(e, limite: limite).0 }
+    static func carrera(_ e: [NWEndpoint], limite: Double) async throws -> (NWConnection, NWEndpoint) {
+        try await withThrowingTaskGroup(of: (NWConnection, NWEndpoint).self) { g in
+            for x in e { for k in 0..<max(1, Int(limite)) { g.addTask {
+                if k > 0 { try await Task.sleep(nanoseconds: UInt64(k) * 1_000_000_000) }
+                let c = NWConnection(to: x, using: parametros()); try await arrancar(c, limite: limite - Double(k)); return (c, x) } } }
+            var gana: (NWConnection, NWEndpoint)?
+            while let r = await g.nextResult() { if case .success(let c) = r { if gana == nil { gana = c; g.cancelAll() } else { c.0.cancel() } } }
+            if let x = gana { return x }; throw Falla.red("no contesta")
+        }
     }
     static func leer(_ c: NWConnection, min: Int, max: Int) async throws -> Data {
         try await withCheckedThrowingContinuation { k in
@@ -85,9 +92,23 @@ enum Red {
             }
         }
     }
-    static func leer(_ c: NWConnection, _ n: Int) async throws -> Data { try await leer(c, min: n, max: n) }
-    static func escribir(_ c: NWConnection, _ d: Data) async throws {
-        try await withCheckedThrowingContinuation { (k: CheckedContinuation<Void, Error>) in c.send(content: d, completion: .contentProcessed { e in if let e = e { k.resume(throwing: e) } else { k.resume() } }) }
+    static func leer(_ c: Camino, _ n: Int) async throws -> Data { try await c.trae(min: n, max: n) }
+    static func escribir(_ c: Camino, _ d: Data) async throws {
+        try await withCheckedThrowingContinuation { (k: CheckedContinuation<Void, Error>) in c.lleva(d) { e in if let e = e { k.resume(throwing: e) } else { k.resume() } } }
+    }
+    /// De una conexión, la dirección del otro si es de una red de casa.
+    static func ipDe(_ c: Camino) -> String? {
+        guard let n = c as? NWConnection, case .hostPort(let h, _)? = n.currentPath?.remoteEndpoint, case .ipv4(let a) = h else { return nil }
+        let t = String("\(a)".split(separator: "%")[0]); return privada(t) ? t : nil
+    }
+    static func privada(_ ip: String) -> Bool { ip.range(of: "^(10|192\\.168|172\\.(1[6-9]|2\\d|3[01])|169\\.254|100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7]))(\\.\\d{1,3}){1,3}$", options: .regularExpression) != nil }
+    /// ¿Alguna dirección es de la misma red que una de las nuestras?
+    static func misma(_ l: [String]) -> Bool { func b(_ s: String) -> String { s.split(separator: ".").prefix(3).joined(separator: ".") }; let m = Set(direcciones().map(b)); return l.contains { m.contains(b($0)) } }
+    /// iOS no dice si el Wi-Fi está encendido, pero la interfaz de AirDrop solo tiene dirección cuando lo está.
+    static var wifiPrendido: Bool {
+        if !direcciones().isEmpty { return true }; var p: UnsafeMutablePointer<ifaddrs>?; guard getifaddrs(&p) == 0 else { return false }; defer { freeifaddrs(p) }
+        var q = p; while let i = q { q = i.pointee.ifa_next; if let a = i.pointee.ifa_addr, a.pointee.sa_family == UInt8(AF_INET6), i.pointee.ifa_flags & UInt32(IFF_UP) != 0, String(cString: i.pointee.ifa_name) == "awdl0" { return true } }
+        return false
     }
     static func direcciones() -> [String] {
         var r: [(String, String)] = []; var p: UnsafeMutablePointer<ifaddrs>?
@@ -107,14 +128,20 @@ enum Red {
 final class Canal: @unchecked Sendable {
     static let bloque = 256 * 1024, maximo = 4 * 1024 * 1024
     static let magia = Data("ZAS1".utf8)
-    let con: NWConnection, llaveOtro: Data, pin: String
+    let con: Camino, llaveOtro: Data, pin: String
+    /// Por dónde va: "wifi", "directa" (la red que arma un Android) o "bluetooth".
+    var via = "wifi"
+    /// Por Bluetooth los bloques son chicos para que el avance y la pausa respondan.
+    var trozo: Int { con is Tubo ? 8 * 1024 : Canal.bloque }
+    /// Lo que dijo el otro al saludar, si ya saludó.
+    var hola: Obj?
     /// Qué versión del idioma habla el otro. La 2 sabe pausar.
     var version = 1
     var idOtro: String { Llave.idDe(llaveOtro) }
     private let kEnv: SymmetricKey, kRec: SymmetricKey; private var nEnv: UInt64 = 0, nRec: UInt64 = 0
     private let candado = NSLock(), turno = Turno(); private var reloj: DispatchWorkItem?
 
-    private init(_ c: NWConnection, env: Data, rec: Data, otro: Data, pin: String) { con = c; kEnv = .init(data: env); kRec = .init(data: rec); llaveOtro = otro; self.pin = pin }
+    private init(_ c: Camino, env: Data, rec: Data, otro: Data, pin: String) { con = c; via = c is Tubo ? "bluetooth" : "wifi"; kEnv = .init(data: env); kRec = .init(data: rec); llaveOtro = otro; self.pin = pin }
 
     private static func iv(_ n: UInt64) throws -> AES.GCM.Nonce { var d = Data(count: 4); withUnsafeBytes(of: n.bigEndian) { d.append(contentsOf: $0) }; return try AES.GCM.Nonce(data: d) }
 
@@ -130,7 +157,7 @@ final class Canal: @unchecked Sendable {
         var claro = Data(capacity: d.count + 1); claro.append(tipo); claro.append(d)
         let s = try AES.GCM.seal(claro, using: kEnv, nonce: Canal.iv(nEnv)); nEnv += 1
         var o = Data(capacity: d.count + 21); withUnsafeBytes(of: UInt32(claro.count + 16).bigEndian) { o.append(contentsOf: $0) }; o.append(s.ciphertext); o.append(s.tag)
-        con.send(content: o, completion: .contentProcessed { [turno] e in turno.soltar(e) })
+        con.lleva(o) { [turno] e in turno.soltar(e) }
     }
     func mandar(_ tipo: Character, _ d: Data) async throws { try await turno.tomar(); try sellarYMandar(tipo.asciiValue!, d) }
     func mandar(_ o: Obj) async throws { try await mandar("J", json(o)) }
@@ -148,21 +175,21 @@ final class Canal: @unchecked Sendable {
     }
     func cerrar() { limite(0); con.cancel() }
 
-    static func cliente(_ c: NWConnection, _ yo: Llave) async throws -> Canal {
+    static func cliente(_ c: Camino, _ yo: Llave) async throws -> Canal {
         let e = Llave(), mio = e.pub + yo.pub + azar(16), commit = sha(mio)
         try await Red.escribir(c, magia + commit)
         let r = try await Red.leer(c, 146); try await Red.escribir(c, mio)
         let eO = Data(r.prefix(65)), sO = Data(r.dropFirst(65).prefix(65))
         return try armar(c, h: sha(magia + commit + r + mio), e.acordar(eO) + yo.acordar(eO) + e.acordar(sO), sO, true)
     }
-    static func servidor(_ c: NWConnection, _ yo: Llave) async throws -> Canal {
+    static func servidor(_ c: Camino, _ yo: Llave) async throws -> Canal {
         let commit = try await Red.leer(c, 32); let e = Llave(), r = e.pub + yo.pub + azar(16)
         try await Red.escribir(c, r); let mio = try await Red.leer(c, 146)
         guard sha(mio) == commit else { throw Falla.red("el otro cambió sus llaves") }
         let eO = Data(mio.prefix(65)), sO = Data(mio.dropFirst(65).prefix(65))
         return try armar(c, h: sha(magia + commit + r + mio), e.acordar(eO) + e.acordar(sO) + yo.acordar(eO), sO, false)
     }
-    private static func armar(_ c: NWConnection, h: Data, _ secreto: Data, _ otro: Data, _ cliente: Bool) throws -> Canal {
+    private static func armar(_ c: Camino, h: Data, _ secreto: Data, _ otro: Data, _ cliente: Bool) throws -> Canal {
         let b = hmac(h, secreto); func k(_ s: String) -> Data { hmac(b, Data(s.utf8) + Data([1])) }
         let n = k("zas pin").prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         return Canal(c, env: k(cliente ? "zas c>s" : "zas s>c"), rec: k(cliente ? "zas s>c" : "zas c>s"), otro: otro, pin: String(format: "%04d", n % 10000))

@@ -73,6 +73,8 @@ final class Traspaso: ObservableObject, Identifiable, @unchecked Sendable {
     var hecho: Int64 = 0, velocidad: Int64 = 0, cancelado = false
     /// Cualquiera de los dos puede pausar; sigue cuando los dos quieren.
     var pausaMia = false, pausaOtro = false, encargo = false
+    /// Por dónde va ("wifi", "directa" o "bluetooth") y si se está volviendo a conectar solo.
+    var via = "", cortado = false, mejorando = false, enUso = false
     var pausado: Bool { estado == .pasando && (pausaMia || pausaOtro) }
     var quieto: Bool { pausaMia || pausaOtro }
     var sabePausar: Bool { estado == .pasando && (encargo || (canal?.version ?? 0) >= 2) }

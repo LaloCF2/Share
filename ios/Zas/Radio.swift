@@ -9,6 +9,8 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralManagerDelega
     private var vistos: [UUID: CBPeripheral] = [:], conocidos: [UUID: String] = [:], intentos: [UUID: Date] = [:], enlaces: [UUID: EnlaceBle] = [:], leyendo = false
     var respuestas: [UUID: Obj] = [:]; private var lecturas: [UUID: Data] = [:]
     var vi: ((Equipo) -> Void)?, mensaje: ((UUID, Obj) -> Void)?, ficha: (() -> Data)?, conozco: ((String) -> Equipo?)?
+    /// Qué tan fuerte llega cada aparato, y los tubos que otros abren para mandar sin Wi-Fi.
+    var senal: ((String, Int) -> Void)?, entra: ((Tubo) -> Void)?; private(set) var psm = 0
     init(mio: String) { self.mio = mio }
     var apagado: Bool { c?.state == .poweredOff }; var negado: Bool { CBManager.authorization == .denied }
 
@@ -21,9 +23,10 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralManagerDelega
     func centralManagerDidUpdateState(_ m: CBCentralManager) { if m.state == .poweredOn && prendido { m.scanForPeripherals(withServices: [Radio.servicio], options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]) } }
     func centralManager(_ m: CBCentralManager, didDiscover x: CBPeripheral, advertisementData a: [String: Any], rssi: NSNumber) {
         vistos[x.identifier] = x
-        if let i = conocidos[x.identifier] { vi?(Equipo(id: i, nombre: "", tipo: "", ble: x.identifier)); return }
+        if let i = conocidos[x.identifier] { senal?(i, rssi.intValue); vi?(Equipo(id: i, nombre: "", tipo: "", ble: x.identifier)); return }
         var corto = (a[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data])?[Radio.servicio].flatMap { $0.count == 6 ? $0.hex : nil }
         if corto == nil, let n = a[CBAdvertisementDataLocalNameKey] as? String, n.count == 8 { corto = Data(base64Encoded: n.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/"))?.hex }
+        if let k = corto { senal?(k, rssi.intValue) }
         if let k = corto, let e = conozco?(k), e.id.count == 16, !e.nombre.isEmpty { conocidos[x.identifier] = e.id; vi?(Equipo(id: e.id, nombre: "", tipo: "", ble: x.identifier)); return }
         if leyendo || Date().timeIntervalSince(intentos[x.identifier] ?? .distantPast) < 6 { return }
         intentos[x.identifier] = Date(); leyendo = true
@@ -43,13 +46,16 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralManagerDelega
 
     // MARK: Dejarse encontrar
     func peripheralManagerDidUpdateState(_ m: CBPeripheralManager) {
-        guard m.state == .poweredOn else { return }; m.stopAdvertising(); m.removeAllServices(); guard anuncia && prendido else { return }
+        guard m.state == .poweredOn else { psm = 0; return }; if psm == 0 { m.publishL2CAPChannel(withEncryption: false) }; m.stopAdvertising(); m.removeAllServices(); guard anuncia && prendido else { return }
         let s = CBMutableService(type: Radio.servicio, primary: true)
         s.characteristics = [CBMutableCharacteristic(type: Radio.fichaU, properties: .read, value: nil, permissions: .readable), CBMutableCharacteristic(type: Radio.buzonU, properties: .write, value: nil, permissions: .writeable), CBMutableCharacteristic(type: Radio.redU, properties: .read, value: nil, permissions: .readable)]
         m.add(s)
         // En el nombre caben 8 letras: el principio del id, para no tener que conectarse si ya se conoce
         m.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [Radio.servicio], CBAdvertisementDataLocalNameKey: Data(hex: String(mio.prefix(12))).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")])
     }
+    func peripheralManager(_ m: CBPeripheralManager, didPublishL2CAPChannel p: CBL2CAPPSM, error: Error?) { if error == nil { psm = Int(p) } }
+    func peripheralManager(_ m: CBPeripheralManager, didUnpublishL2CAPChannel p: CBL2CAPPSM, error: Error?) { psm = 0 }
+    func peripheralManager(_ m: CBPeripheralManager, didOpen c: CBL2CAPChannel?, error: Error?) { if let c = c, let e = c.inputStream, let s = c.outputStream { entra?(Tubo(e, s, guarda: c) {}) } }
     func peripheralManager(_ m: CBPeripheralManager, didReceiveRead r: CBATTRequest) {
         // Una respuesta larga se lee en pedazos: todos deben salir de la misma copia
         if r.offset == 0 || lecturas[r.central.identifier] == nil { lecturas[r.central.identifier] = r.characteristic.uuid == Radio.fichaU ? ficha?() ?? Data() : json(respuestas[r.central.identifier] ?? [:]) }
@@ -75,6 +81,14 @@ final class EnlaceBle: NSObject, CBPeripheralDelegate {
     private func car(_ u: CBUUID) -> CBCharacteristic? { p.services?.first { $0.uuid == Radio.servicio }?.characteristics?.first { $0.uuid == u } }
     @MainActor func leer(_ u: CBUUID) async throws -> Obj { guard let x = car(u) else { throw Falla.puente("El otro aparato no contestó por Bluetooth") }; guard let o = objeto(try await paso(8, { p.readValue(for: x) })) else { throw Falla.puente("El otro aparato no contestó por Bluetooth") }; return o }
     @MainActor func escribir(_ o: Obj) async throws { guard let x = car(Radio.buzonU) else { throw Falla.puente("El otro aparato no contestó por Bluetooth") }; _ = try await paso(10) { p.writeValue(json(o), for: x, type: .withResponse) } }
+    private var canal: CBL2CAPChannel?
+    /// Abre un tubo de datos con el otro: así se puede mandar aunque no haya Wi-Fi.
+    @MainActor func tubo(_ psm: Int, alCerrar: @escaping () -> Void) async throws -> Tubo {
+        _ = try await paso(12) { p.openL2CAPChannel(CBL2CAPPSM(psm)) }
+        guard let c = canal, let e = c.inputStream, let s = c.outputStream else { throw Falla.puente("No se pudo mandar por Bluetooth. Acérquense un poco más") }
+        canal = nil; return Tubo(e, s, guarda: c, alCerrar: alCerrar)
+    }
+    func peripheral(_ p: CBPeripheral, didOpen c: CBL2CAPChannel?, error e: Error?) { canal = c; dar(e, nil) }
     func peripheral(_ p: CBPeripheral, didDiscoverServices e: Error?) { if let s = p.services?.first(where: { $0.uuid == Radio.servicio }) { p.discoverCharacteristics(nil, for: s) } else { fallo() } }
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error e: Error?) { dar(e, nil) }
     func peripheral(_ p: CBPeripheral, didUpdateValueFor x: CBCharacteristic, error e: Error?) { dar(e, x.value) }

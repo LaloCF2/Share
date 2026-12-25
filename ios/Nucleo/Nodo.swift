@@ -17,12 +17,32 @@ final class Entrante: Identifiable, @unchecked Sendable {
     func esperar() async -> Bool { await withCheckedContinuation { c in l.lock(); if let y = ya { l.unlock(); c.resume(returning: y) } else { sigue = c; l.unlock() } } }
 }
 
+/// Un aparato de confianza nos está buscando: hay que sonar hasta que alguien lo calle.
+final class Timbre: Identifiable, @unchecked Sendable {
+    let id = UUID(), con: Persona; private let una = UnaVez(), l = NSLock(); private var sigue: CheckedContinuation<Void, Never>?, ya = false
+    init(_ p: Persona) { con = p }
+    func callar() { guard una.va() else { return }; l.lock(); ya = true; let s = sigue; sigue = nil; l.unlock(); s?.resume() }
+    func esperar() async { await withCheckedContinuation { c in l.lock(); if ya { l.unlock(); c.resume() } else { sigue = c; l.unlock() } } }
+}
+/// Le pedimos al otro que nos llame, y aquí se espera.
+final class Llamada: @unchecked Sendable {
+    private let l = NSLock(); private var canal: Canal?, fin = false, sigue: CheckedContinuation<Canal?, Never>?
+    func llega(_ c: Canal) -> Bool { l.lock(); if fin { l.unlock(); return false }; fin = true; let s = sigue; sigue = nil; if s == nil { canal = c }; l.unlock(); s?.resume(returning: c); return true }
+    private func vencer() { l.lock(); let s = sigue; sigue = nil; if s != nil { fin = true }; l.unlock(); s?.resume(returning: nil) }
+    func esperar(_ seg: Double) async -> Canal? { DispatchQueue.global().asyncAfter(deadline: .now() + seg) { self.vencer() }; return await withCheckedContinuation { k in l.lock(); if let c = canal { l.unlock(); k.resume(returning: c) } else { sigue = k; l.unlock() } } }
+}
+
 @MainActor protocol Oyente: AnyObject {
     /// true: se acepta sola. false: se rechaza sola. nil: hay que preguntar.
     func decidir(_ id: String) -> Bool?
     func oferta(_ e: Entrante)
     func ofertaTerminada(_ e: Entrante)
     func cambio(_ t: Traspaso)
+    /// Alguien que está en esta red y dijo su nombre.
+    func conocido(_ p: Persona, _ ip: String, _ puerto: Int)
+    /// Devuelve true si se va a sonar.
+    func suena(_ t: Timbre) -> Bool
+    func callo(_ t: Timbre)
 }
 
 /// El motor: el mismo idioma que core/ en Kotlin. Si cambias algo aquí, cámbialo allá.
@@ -32,29 +52,32 @@ final class Nodo: @unchecked Sendable {
     private var puerta: NWListener?; private(set) var puerto = 0
     /// iOS rechaza el anuncio mientras no se da permiso de red local; así se sabe si hay que volver a intentarlo.
     private(set) var anunciado = false; private let cola = DispatchQueue(label: "zas.puerta")
-    private let l = NSLock(); private var aceptadas: [String: Traspaso] = [:], pases: [String: Int64] = [:]
+    private let l = NSLock(); private var aceptadas: [String: Traspaso] = [:], pases: [String: Int64] = [:], llamadas: [String: Llamada] = [:]
 
     init(yo: Llave, tipo: String, nombre: @escaping () -> String) { self.yo = yo; self.tipo = tipo; self.nombre = nombre }
 
     // MARK: Entrada
 
     /// Abre la entrada y, si [anunciar], aparece en la red y en los iPhone cercanos.
-    func encender(anunciar: Bool, _ listo: @escaping () -> Void) { cola.async { self.abrir(anunciar, 48900, listo) } }
-    private func abrir(_ anunciar: Bool, _ p: UInt16, _ listo: @escaping () -> Void) {
+    func encender(anunciar: Bool, _ listo: @escaping () -> Void) { cola.async { self.abrir(anunciar, 48900, 0, listo) } }
+    private func abrir(_ anunciar: Bool, _ p: UInt16, _ vez: Int, _ listo: @escaping () -> Void) {
         puerta?.stateUpdateHandler = nil; puerta?.cancel(); let par = Red.parametros(); par.allowLocalEndpointReuse = true
-        guard let a = try? NWListener(using: par, on: p == 0 ? .any : NWEndpoint.Port(rawValue: p)!) else { if p != 0 { abrir(anunciar, 0, listo) }; return }
+        guard let a = try? NWListener(using: par, on: p == 0 ? .any : NWEndpoint.Port(rawValue: p)!) else { if p != 0 { abrir(anunciar, 0, 0, listo) }; return }
         anunciado = false; if anunciar { a.service = servicio() }
         a.serviceRegistrationUpdateHandler = { [weak self] c in if case .add = c { self?.anunciado = true } }
         a.newConnectionHandler = { [weak self] c in Task.detached(priority: .userInitiated) { await self?.atender(c) } }
         a.stateUpdateHandler = { [weak self] s in
             switch s {
             case .ready: self?.puerto = Int(a.port?.rawValue ?? 0); listo()
-            case .failed: a.cancel(); self?.cola.asyncAfter(deadline: .now() + 0.4) { self?.abrir(anunciar, p == 48900 ? 48901 : 0, listo) }
+            // Al volver a la app la puerta de siempre puede seguir ocupada un momento: se insiste antes de cambiarla, porque los demás se acuerdan de ella
+            case .failed: a.cancel(); self?.cola.asyncAfter(deadline: .now() + 0.5) { guard let s = self, s.puerta === a else { return }; if p == 48900 && vez < 3 { s.abrir(anunciar, p, vez + 1, listo) } else { s.abrir(anunciar, p == 48900 ? 48901 : 0, 0, listo) } }
             default: break
             }
         }
         puerta = a; a.start(queue: cola)
     }
+    /// Vuelve a anunciarse sin cerrar la puerta: si alguien está entrando, no se le corta.
+    func reanunciar() { cola.async { guard let a = self.puerta, case .ready = a.state else { self.abrir(true, 48900, 0) {}; return }; a.service = nil; a.service = self.servicio() } }
     func anunciar(_ si: Bool) { cola.async { self.puerta?.service = si ? self.servicio() : nil } }
     func apagar() { cola.async { self.puerta?.stateUpdateHandler = nil; self.puerta?.cancel(); self.puerta = nil } }
     private func servicio() -> NWListener.Service {
@@ -67,12 +90,29 @@ final class Nodo: @unchecked Sendable {
             try await Red.arrancar(c, limite: 8)
             let m = try await Red.leer(c, 4)
             if m != Canal.magia { if let w = web { await w(c, m) }; c.cancel(); return }
-            let k = try await Canal.servidor(c, yo); k.limite(15); let h = try await saludar(k, nil); await recibir(k, h, nil)
+            try await servir(c)
         } catch { c.cancel() }
     }
+    /// Lo que entra por un camino que no es la red (Bluetooth).
+    func entrar(_ t: Tubo) { Task.detached(priority: .userInitiated) { do { guard try await Red.leer(t, 4) == Canal.magia else { throw Falla.red("no es Zas") }; try await self.servir(t) } catch { t.cancel() } } }
+    private func servir(_ c: Camino) async throws {
+        let k = try await Canal.servidor(c, yo); k.limite(15); let h = try await saludar(k, nil)
+        if let t = h.s("tok") { k.limite(0); if tomar(t)?.llega(k) != true { k.cerrar() }; return }
+        await recibir(k, h, nil)
+    }
+    private func tomar(_ t: String) -> Llamada? { l.lock(); defer { l.unlock() }; return llamadas.removeValue(forKey: t) }
+    /// Prepara un pase para que el otro aparato nos llame de regreso.
+    func esperarLlamada(_ tok: String) -> Llamada { let x = Llamada(); l.lock(); llamadas[tok] = x; l.unlock(); return x }
+    func olvidarLlamada(_ tok: String) { _ = tomar(tok) }
+    /// La persona ya dijo que sí: la oferta de ese aparato, de ese tamaño, entra sin preguntar otra vez.
+    func darPase(_ id: String, _ bytes: Int64) { l.lock(); pases[id] = bytes; l.unlock() }
+    private func tomarPase(_ id: String) -> Int64? { l.lock(); defer { l.unlock() }; return pases.removeValue(forKey: id) }
     private func saludar(_ c: Canal, _ tok: String?) async throws -> Obj {
-        var o: Obj = ["t": "hola", "v": 2, "n": nombre(), "k": tipo]; if let t = tok { o["tok"] = t }
-        try await c.mandar(o); let h = try await c.leerJson(); guard h.s("t") == "hola" else { throw Falla.red("no saludó") }; c.version = Int(h.n("v")); return h
+        var o: Obj = ["t": "hola", "v": 3, "n": nombre(), "k": tipo, "p": puerto]; if let t = tok { o["tok"] = t }
+        try await c.mandar(o); let h = try await c.leerJson(); guard h.s("t") == "hola" else { throw Falla.red("no saludó") }; c.version = Int(h.n("v")); c.hola = h
+        // Con que uno de los dos encuentre al otro basta: el saludo dice dónde contestar
+        let pu = Int(h.n("p")); if c.via == "wifi", (1...65535).contains(pu), let ip = Red.ipDe(c.con) { let q = persona(c, h); await MainActor.run { oyente?.conocido(q, ip, pu) } }
+        return h
     }
     private func persona(_ c: Canal, _ h: Obj) -> Persona {
         let n = String((h.s("n") ?? "").filter { !$0.isNewline }.prefix(40)).trimmingCharacters(in: .whitespacesAndNewlines); return Persona(id: c.idOtro, nombre: n.isEmpty ? "Sin nombre" : n, tipo: h.s("k") ?? "otro")
@@ -83,12 +123,14 @@ final class Nodo: @unchecked Sendable {
     /// Conecta por el primer camino que conteste y comprueba que sea quien se busca.
     func llamar(_ e: [NWEndpoint], id: String?, limite: Double = 2.5) async throws -> Canal {
         // Dos redes distintas pueden repetir la misma dirección: si contesta otro aparato, se prueba la siguiente
-        var ultimo: Error = Falla.red("no contesta")
-        for x in e { do { return try await uno(x, id, limite) } catch { ultimo = error } }
+        var faltan = e, ultimo: Error = Falla.red("no contesta")
+        while !faltan.isEmpty { let (n, x) = try await Red.carrera(faltan, limite: limite); do { return try await comprobar(n, id) } catch { ultimo = error; faltan.removeAll { $0 == x } } }
         throw ultimo
     }
-    private func uno(_ e: NWEndpoint, _ id: String?, _ limite: Double) async throws -> Canal {
-        let n = try await Red.conectar([e], limite: limite); let una = UnaVez()
+    /// Llama por un camino que no es la red.
+    func porTubo(_ t: Tubo, id: String?) async throws -> Canal { try await comprobar(t, id) }
+    private func comprobar(_ n: Camino, _ id: String?) async throws -> Canal {
+        let una = UnaVez()
         DispatchQueue.global().asyncAfter(deadline: .now() + 10) { if una.va() { n.cancel() } }
         do { let c = try await Canal.cliente(n, yo); _ = una.va(); if let i = id, c.idOtro != i { throw Falla.red("no es el aparato que se buscaba") }; return c } catch { _ = una.va(); n.cancel(); throw error }
     }
@@ -102,17 +144,45 @@ final class Nodo: @unchecked Sendable {
             while true {
                 do {
                     let c = try await abrir(t); t.canal = c; if t.cancelado { c.cerrar(); throw Falla.alto(porElOtro: false) }
-                    c.limite(15); let p = persona(c, try await saludar(c, nil)); await MainActor.run { t.con = p; self.oyente?.cambio(t) }
+                    c.limite(15); t.via = c.via; t.cortado = false; let h: Obj; if let y = c.hola { h = y } else { h = try await saludar(c, nil) }; let p = persona(c, h); await MainActor.run { t.con = p; self.oyente?.cambio(t) }
                     try await mandar(c, t, f); return
                 } catch {
-                    t.canal?.cerrar(); var seguir = t.inicio != nil && !t.cancelado && intentos < 5
+                    t.canal?.cerrar(); let mejora = t.mejorando; t.mejorando = false; var seguir = t.inicio != nil && !t.cancelado && (mejora || intentos < 5)
                     if let x = error as? Falla { switch x { case .alto, .fuente, .rechazo: seguir = false; default: break } }
-                    if seguir { intentos += 1; t.velocidad = 0; try? await Task.sleep(nanoseconds: UInt64(intentos) * 700_000_000); continue }
+                    if seguir { t.velocidad = 0; t.cortado = true; if mejora { continue }; intentos += 1; try? await Task.sleep(nanoseconds: UInt64(intentos) * 700_000_000); continue }
                     await terminar(t, error); return
                 }
             }
         }
         return t
+    }
+
+    /// Ya se puede ir por un camino más rápido: se cuelga y el mismo envío vuelve a llamar, sin perder lo que lleva.
+    @MainActor func mejorar(_ t: Traspaso) { if t.estado == .pasando, !t.cancelado, !t.quieto { t.mejorando = true; t.canal?.cerrar() } }
+
+    // MARK: Sonar
+
+    /// Hace sonar al otro. [cambio] recibe: sonando, no (no nos tiene confianza), viejo, listo (lo callaron), fallo.
+    @MainActor func sonar(_ abrir: @escaping () async throws -> Canal, _ cambio: @escaping @MainActor (String) -> Void) -> Task<Void, Never> {
+        Task { [self] in
+            var c: Canal?
+            do {
+                let k = try await abrir(); c = k; k.limite(20); if k.hola == nil { _ = try await saludar(k, nil) }
+                if Task.isCancelled { k.cerrar(); return }; if k.version < 3 { k.cerrar(); cambio("viejo"); return }
+                try await k.mandar(["t": "suena"]); if try await k.leerJson().s("t") != "si" { k.cerrar(); cambio("no"); return }
+                cambio("sonando"); k.limite(75)
+                let oye = Task { while try await k.leerJson().s("t") != "calla" {} }
+                await withTaskCancellationHandler { _ = try? await oye.value } onCancel: { Task { try? await k.mandar(["t": "calla"]); try? await Task.sleep(nanoseconds: 200_000_000); k.cerrar() } }
+                k.cerrar(); cambio("listo")
+            } catch { c?.cerrar(); cambio(Task.isCancelled ? "listo" : "fallo") }
+        }
+    }
+    private func timbrar(_ c: Canal, _ p: Persona) async {
+        let t = Timbre(p); let si = await MainActor.run { oyente?.suena(t) ?? false }
+        if !si { try? await c.mandar(["t": "no"]); try? await Task.sleep(nanoseconds: 150_000_000); c.cerrar(); return }
+        try? await c.mandar(["t": "si"]); c.limite(0); Task { while let m = try? await c.leerJson(), m.s("t") != "calla" {}; t.callar() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60) { t.callar() }
+        await t.esperar(); await MainActor.run { oyente?.callo(t) }; try? await c.mandar(["t": "calla"]); try? await Task.sleep(nanoseconds: 150_000_000); c.cerrar()
     }
 
     private func mandar(_ c: Canal, _ t: Traspaso, _ f: [Fuente]) async throws {
@@ -138,7 +208,7 @@ final class Nodo: @unchecked Sendable {
                 defer { try? h.close() }; try h.seek(toOffset: UInt64(p))
                 while p < x.item.s {
                     try await esperarPausa(c, t)
-                    let b = (try? h.read(upToCount: Int(min(Int64(Canal.bloque), x.item.s - p)))) ?? Data()
+                    let b = (try? h.read(upToCount: Int(min(Int64(c.trozo), x.item.s - p)))) ?? Data()
                     if b.isEmpty { try? await c.mandar(["t": "alto"]); throw Falla.fuente(x.item.corto + " cambió mientras se mandaba") }
                     try await c.mandar("D", b); p += Int64(b.count); t.hecho += Int64(b.count); t.medir()
                     if t.cancelado { try? await c.mandar(["t": "alto"]); throw Falla.alto(porElOtro: false) }
@@ -202,24 +272,29 @@ final class Nodo: @unchecked Sendable {
 
     // MARK: Recibir
 
+    /// Nos pidieron por Bluetooth que llamáramos nosotros: quizá de este lado sí se alcanza.
+    func regresar(_ ips: [String], _ puerto: Int, id: String, tok: String) async throws { let c = try await llamar(ips.compactMap { Red.punto($0, puerto) }, id: id, limite: 5); c.limite(15); let h = try await saludar(c, tok); await recibir(c, h, nil) }
+
     /// El otro puso la red: le hablamos nosotros y manda por esta misma conexión.
     func unirse(_ ip: String, _ puerto: Int, id: String, tok: String, bytes: Int64, intentos: Int = 8) async throws {
         guard let e = Red.punto(ip, puerto) else { throw Falla.puente("La red del otro aparato no es válida") }
-        for i in 1...intentos { do { let c = try await llamar([e], id: id); c.limite(15); let h = try await saludar(c, tok); await recibir(c, h, bytes); return } catch { if i == intentos { throw Falla.puente("No se pudo llegar al otro aparato") }; try? await Task.sleep(nanoseconds: 800_000_000) } }
+        for i in 1...intentos { do { let c = try await llamar([e], id: id); c.via = "directa"; c.limite(15); let h = try await saludar(c, tok); await recibir(c, h, bytes); return } catch { if i == intentos { throw Falla.puente("No se pudo llegar al otro aparato") }; try? await Task.sleep(nanoseconds: 800_000_000) } }
     }
 
     private func previa(_ k: String, _ i: [Item]) -> Traspaso? { l.lock(); defer { l.unlock() }; if let t = aceptadas[k], t.items == i, !t.cancelado { return t }; return nil }
     private func recordar(_ k: String, _ t: Traspaso) { l.lock(); if aceptadas.count > 60 { aceptadas.removeAll() }; aceptadas[k] = t; l.unlock() }
 
     private func recibir(_ c: Canal, _ h: Obj, _ pase: Int64?) async {
-        var tr: Traspaso?, ent: Entrante?
+        var tr: Traspaso?, ent: Entrante?, mio = false; defer { if mio { tr?.enUso = false } }
         do {
-            c.limite(60); let o = try await c.leerJson(); guard o.s("t") == "oferta" else { throw Falla.red("no ofreció nada") }
+            c.limite(60); let o = try await c.leerJson(); if o.s("t") == "suena" { await timbrar(c, persona(c, h)); return }; guard o.s("t") == "oferta" else { throw Falla.red("no ofreció nada") }
             let items = (o["items"] as? [Obj] ?? []).map { Item($0) }; guard !items.isEmpty, items.count <= 20000 else { throw Falla.red("oferta inválida") }
             let q = persona(c, h), clave = q.id + (o.s("x") ?? ""), previo = previa(clave, items)
             let mini = o.s("mini").flatMap { $0.count < 60000 ? $0 : nil }
-            let t = previo ?? Traspaso(x: o.s("x") ?? azar(8).hex, envia: false, con: q, items: items, mini: mini); tr = t; t.canal = c
-            var sola: Bool? = previo != nil || pase == t.total ? true : nil
+            let t = previo ?? Traspaso(x: o.s("x") ?? azar(8).hex, envia: false, con: q, items: items, mini: mini); tr = t; let antes = t.canal; t.canal = c; t.via = c.via
+            // Si volvió por otro camino, el anterior tiene que soltar el archivo antes de seguir
+            if let a = antes, a !== c { a.cerrar() }; for _ in 0..<100 where t.enUso { try await Task.sleep(nanoseconds: 100_000_000) }; t.enUso = true; mio = true; t.cortado = false
+            var sola: Bool? = previo != nil || (pase ?? tomarPase(q.id)) == t.total ? true : nil
             if sola == nil { sola = await MainActor.run { () -> Bool? in if let o = self.oyente { return o.decidir(q.id) }; return nil } }
             await MainActor.run { t.pin = c.pin }
             if sola == false { try await c.mandar(["t": "no", "por": "rechazo"]); try? await Task.sleep(nanoseconds: 100_000_000); c.cerrar(); return }
@@ -260,6 +335,14 @@ final class Nodo: @unchecked Sendable {
             c.limite(3); _ = try? await mensaje(); c.cerrar()
         } catch {
             c.cerrar(); if let e = ent { e.responder(false); await MainActor.run { oyente?.ofertaTerminada(e) } }
+            if mio { tr?.enUso = false; mio = false }
+            // Un corte a medio camino se perdona unos segundos: el que manda vuelve a llamar solo
+            var perdona = !((error as NSError).code == NSFileWriteOutOfSpaceError); if let x = error as? Falla { switch x { case .red: break; default: perdona = false } }
+            if perdona, let t = tr, t.canal === c, t.inicio != nil, await MainActor.run(body: { t.estado == .pasando }), !t.cancelado {
+                t.velocidad = 0; t.cortado = true; await MainActor.run { oyente?.cambio(t) }
+                for _ in 0..<75 where t.canal === c && !t.cancelado { try? await Task.sleep(nanoseconds: 200_000_000) }
+                if t.canal !== c { return }; t.cortado = false
+            }
             if let t = tr, t.canal === c, await MainActor.run(body: { t.estado != .listo && t.estado.vivo && t.inicio != nil }) { await terminar(t, (error as NSError).code == NSFileWriteOutOfSpaceError ? Falla.puente("Se acabó el espacio") : error) }
         }
     }

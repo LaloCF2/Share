@@ -50,7 +50,9 @@ jobs:
             while [ ! -f /tmp/sin-app-abierta ]; do sleep 1; done; curl -s -m 5 -o /dev/null -w 'sin clave: %{http_code}\n' http://127.0.0.1:48901/ > /tmp/web.txt) & P test3Recibir; }
           recibe; tail -3 /tmp/mandar.txt; cat /tmp/web.txt; B=$(find ~/Library/Developer/CoreSimulator/Devices/$D/data/Containers/Data/Application -name 'grande*.bin' -path '*Documents*' | head -1)
           cmp "$B" /tmp/envia/grande.bin && echo "BIEN de Kotlin a iPhone" || { echo "FALLA de Kotlin a iPhone"; F=1; }
-          P test4Lejos; P test5Album
+          P test4Lejos; P test5Album; P test6Ubicar; grep -c SUENA /tmp/compa.txt
+          rm -f /tmp/listo-timbre; export ZAS_LLAVE=/tmp/llave-timbre; $J sonar 127.0.0.1:1 1 2>/dev/null | grep -o 'id=.*' | cut -c4- > /tmp/id-timbre; cat /tmp/id-timbre
+          (while [ ! -f /tmp/listo-timbre ]; do sleep 1; done; $J sonar 127.0.0.1:48901 40 > /tmp/timbre.txt 2>&1) & P test7Timbre; sleep 2; grep TIMBRE /tmp/timbre.txt; unset ZAS_LLAVE
           xcrun simctl ui $D appearance dark; export TEST_RUNNER_SUFIJO=-oscuro; P test2Mandar; recibe
           grep -E "error:|Test Case.*(passed|failed)" /tmp/test.log | sed "s|$GITHUB_WORKSPACE/||" | cut -c1-260 | head -40; ls /tmp/capturas-ios; exit $F
       - name: Capturas para revisar

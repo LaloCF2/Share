@@ -88,6 +88,15 @@ if i and API >= 30:
         k = re.search(r'id=(\w{16})', open('/tmp/compa.txt').read())[1]; limpia()
         ver('sale en el menú Compartir', 'zas-' + k in adb('dumpsys shortcut com.lalocf.zas'))
         adb(f'am start -a android.intent.action.SEND -d content://media/external/images/media/{i[1]} -t image/png --eu android.intent.extra.STREAM content://media/external/images/media/{i[1]} --es android.intent.extra.shortcut.ID zas-{k} --grant-read-uri-permission -n {PK}/.MainActivity'); time.sleep(7); ver('compartir directo a una persona', any(x.endswith('.png') for x in os.listdir('/tmp/recibe')))
+# Ubicar y sonar
+d(description='Ubicar aparatos').click(); ver('lista para ubicar', d(text='Está cerca').wait(timeout=8)); foto('aparatos'); d(text='Compu de prueba').click(); ver('abre ubicar', d(text='Hacer sonar').wait(timeout=8)); time.sleep(1); foto('ubicar')
+d(text='Hacer sonar').click(); ver('hace sonar al otro', d(text='Dejar de sonar').wait(timeout=12) and 'SUENA' in open('/tmp/compa.txt').read()); foto('sonando'); d(text='Dejar de sonar').click(); time.sleep(2); ver('lo calla', 'CALLO' in open('/tmp/compa.txt').read())
+if not d(text='Probar la conexión').exists: d(scrollable=True).scroll.toEnd()
+toca('Probar la conexión'); ver('prueba la conexión', d(textContains='mismo Wi-Fi').wait(timeout=20)); time.sleep(1); d(scrollable=True).scroll.toEnd(); foto('probar'); d.press('back'); time.sleep(1)
+def sonar(): return subprocess.Popen(['java', '-jar', JAR, 'sonar', '127.0.0.1:49900', '20'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, 'ZAS_NOMBRE': 'Laptop de Ana'})
+p = sonar(); o, _ = p.communicate(timeout=40); ver('sin confianza no suena', 'TIMBRE no' in o, o[-300:])
+p = mandar('texto:confía en mí'); d(textContains='Aceptar siempre').wait(timeout=20); d(textContains='Aceptar siempre').click(); toca('Aceptar'); p.communicate(timeout=30)
+p = sonar(); ver('suena si es de confianza', d(text='Aquí está').wait(timeout=15)); foto('timbre'); d(text='Aquí está').click(); o, _ = p.communicate(timeout=40); ver('avisa que lo encontraron', 'TIMBRE listo' in o, o[-300:])
 # Pausa
 open('/tmp/envia/pesado.bin', 'wb').write(os.urandom(1000) * 1_500_000); p = mandar('/tmp/envia/pesado.bin'); d(text='Aceptar').wait(timeout=25); d.jsonrpc.setConfigurator({'waitForIdleTimeout': 50}); toca('Aceptar'); t0 = time.time(); ver('la pregunta se quita al aceptar', d(textContains='quiere mandarte algo').wait_gone(timeout=3))
 if d(description='Pausar').wait(timeout=8):

@@ -3,8 +3,8 @@ options: { bundleIdPrefix: com.lalocf, deploymentTarget: { iOS: "15.0" }, create
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "3"
     CODE_SIGNING_ALLOWED: "NO"
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
@@ -31,7 +31,7 @@ targets:
         NSBluetoothAlwaysUsageDescription: Para encontrar aparatos cercanos aunque no estén en tu mismo Wi-Fi.
         NSPhotoLibraryAddUsageDescription: Para guardar en Fotos las imágenes y videos que te manden.
         NSCameraUsageDescription: Para leer el QR de otro aparato con Zas.
-        NSLocationWhenInUseUsageDescription: Para mandar dónde estás, solo cuando tú lo pidas.
+        NSLocationWhenInUseUsageDescription: Para mandar dónde estás y para recordar dónde viste a tus aparatos, solo cuando tú lo pidas.
         NSContactsUsageDescription: Para guardar los contactos que te manden.
         NSSupportsLiveActivities: true
         UIBackgroundModes: [audio]

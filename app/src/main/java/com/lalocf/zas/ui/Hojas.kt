@@ -54,7 +54,7 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
     when (h) {
         null -> {}
         is Hoja.Escanear -> LaunchedEffect(Unit) { ir(null); escaner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false).setPrompt("Apunta al QR que sale en “Sin app” del otro aparato")) }
-        is Hoja.Elegir -> Base({ ir(null) }) { Row(Modifier.padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) { Text(if (h.para != null) "¿Qué le mandas a ${h.para.nombre}?" else "Agregar", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall); if (h.para != null && h.para.tipo != "nube") IconButton({ ir(Hoja.Ubicar(h.para)) }) { Icon(Icons.Rounded.NearMe, "Ubicar a ${h.para.nombre}") } } Opciones(h.para, { ir(it) }) { ir(null) } }
+        is Hoja.Elegir -> Base({ ir(null) }) { Row(Modifier.padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) { Text(if (h.para != null) "¿Qué le mandas a ${h.para.nombre}?" else "Agregar", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall); if (h.para != null && h.para.tipo != "nube") IconButton({ ir(Hoja.Ubicar(h.para)) }) { Icon(Icons.Rounded.NearMe, "Ubicar a ${h.para.nombre}") } }; Opciones(h.para, { ir(it) }) { ir(null) } }
         is Hoja.Album -> Base({ ir(null) }) {
             var n by remember { mutableStateOf("") }; Text("Álbum entre varios", style = MaterialTheme.typography.headlineSmall)
             Text("Todos escanean un QR, suben sus fotos y se llevan las de los demás. No necesitan la app; lo que suban se guarda también en tu teléfono.", Modifier.padding(top = 4.dp, bottom = 14.dp), color = cs.onSurfaceVariant)
