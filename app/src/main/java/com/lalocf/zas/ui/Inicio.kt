@@ -106,9 +106,9 @@ import com.lalocf.zas.core.*
     BoxWithConstraints(mod.fillMaxWidth()) {
         if (l.isEmpty()) {
             // Tu aparato en medio, buscando; el texto va abajo para que los aros no lo crucen
-            val col = sabor(Zas.nodo.yo.id); val bajito = maxHeight < 260.dp
+            val col = sabor(Zas.nodo.yo.id); val bajito = maxHeight < 260.dp; val ruedo = if (bajito) 110.dp else minOf(maxWidth, maxHeight - 110.dp, 300.dp)
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Box(Modifier.size(if (bajito) 110.dp else minOf(maxWidth, maxHeight - 110.dp, 300.dp)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(ruedo), contentAlignment = Alignment.Center) {
                     Canvas(Modifier.fillMaxSize()) { for (i in 0..2) { val q = (o + i / 3f) % 1f; drawCircle(col.copy(alpha = .45f * (1 - q)), size.minDimension * (.17f + .33f * q), style = Stroke(2.dp.toPx())) } }
                     Vaso(Zas.nodo.yo.id, Zas.tipo, -1f, false, false, Modifier.fillMaxSize(if (bajito) .5f else .3f))
                 }
