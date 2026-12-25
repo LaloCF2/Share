@@ -29,6 +29,9 @@ def toca(t, s=12, parte=False):
     e = d(textContains=t) if parte else d(text=t)
     if e.wait(timeout=s): e.click(); return True
     ver(f'está el botón "{t}"', False); return False
+def baja(t):
+    if not d(text=t).exists and d(scrollable=True).exists: d(scrollable=True).scroll.to(text=t)
+    toca(t)
 ver('abre', d(text='Empezar').wait(timeout=40)); foto('bienvenida'); toca('Empezar'); time.sleep(2)
 for t in ('Allow', 'While using the app', 'Permitir'):
     if d(text=t).exists: d(text=t).click(); time.sleep(1)
@@ -74,8 +77,8 @@ ver('el enlace no acepta apps', d(textContains='no acepta apps').wait(timeout=5)
 if i and API >= 30:
     adb(f'am start -a android.intent.action.SEND -d content://media/external/images/media/{i[1]} -t image/png --eu android.intent.extra.STREAM content://media/external/images/media/{i[1]} --grant-read-uri-permission -n {PK}/.MainActivity')
     if d(text='Enlace').wait(timeout=12):
-        d(text='Enlace').click(); time.sleep(1.5); toca('5 días'); foto('enlace'); d(scrollable=True).scroll.to(text='Crear enlace'); toca('Crear enlace'); ok = d(text='Tu enlace está listo').wait(timeout=60); ver('crea el enlace', ok); foto('enlace-listo')
-        if ok: d(scrollable=True).scroll.to(text='Borrar ahora'); toca('Borrar ahora'); ver('borra el enlace', d(textContains='Enlace borrado').wait(timeout=20))
+        d(text='Enlace').click(); time.sleep(1.5); toca('5 días'); foto('enlace'); baja('Crear enlace'); ok = d(text='Tu enlace está listo').wait(timeout=60); ver('crea el enlace', ok); foto('enlace-listo')
+        if ok: baja('Borrar ahora'); ver('borra el enlace', d(textContains='Enlace borrado').wait(timeout=20))
         # En espera: el otro se va y luego regresa
         compa.kill(); ver('el que se fue desaparece', d(text='Compu de prueba').wait_gone(timeout=60) or d(textContains='No están cerca').wait(timeout=30)); foto('no-esta'); d(text='Compu de prueba').click(); ver('queda en espera', d(textContains='cuando aparezca').wait(timeout=10)); d(description='Quitar todo').click(); foto('en-espera')
         for f in os.listdir('/tmp/recibe'): os.remove('/tmp/recibe/' + f)
@@ -85,7 +88,7 @@ if i and API >= 30:
         ver('sale en el menú Compartir', 'zas-' + k in adb('dumpsys shortcut com.lalocf.zas'))
         adb(f'am start -a android.intent.action.SEND -d content://media/external/images/media/{i[1]} -t image/png --eu android.intent.extra.STREAM content://media/external/images/media/{i[1]} --es android.intent.extra.shortcut.ID zas-{k} --grant-read-uri-permission -n {PK}/.MainActivity'); time.sleep(7); ver('compartir directo a una persona', any(x.endswith('.png') for x in os.listdir('/tmp/recibe')))
 # Pausa
-open('/tmp/envia/pesado.bin', 'wb').write(os.urandom(1000) * 600_000); p = mandar('/tmp/envia/pesado.bin'); toca('Aceptar', 25)
+open('/tmp/envia/pesado.bin', 'wb').write(os.urandom(1000) * 1_500_000); p = mandar('/tmp/envia/pesado.bin'); toca('Aceptar', 25)
 if d(description='Pausar').wait(timeout=8):
     d(description='Pausar').click(); ok = d(description='Seguir').wait(timeout=5); foto('en-pausa'); time.sleep(3); ver('pausa', ok and p.poll() is None); d(description='Seguir').click()
 else: print('pasó tan rápido que no dio tiempo de pausar')

@@ -151,9 +151,11 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
         Triple("Carpeta", Icons.Rounded.Folder) { carpeta.launch(null) },
         Triple("Ubicación", Icons.Rounded.Place) { if (tiene(c, Manifest.permission.ACCESS_FINE_LOCATION)) { cerrar(); lugar(c, para) } else pLugar.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
         Triple("Wi-Fi", Icons.Rounded.Wifi) { ir(Hoja.Wifi(para)) },
-    ) + if (para == null) listOf<Triple<String, ImageVector, () -> Unit>>(Triple("Álbum", Icons.Rounded.PhotoLibrary) { ir(Hoja.Album) }) else emptyList<Triple<String, ImageVector, () -> Unit>>() + if (para == null && Zas.bandeja.isEmpty()) listOf<Triple<String, ImageVector, () -> Unit>>(Triple("Sin app", Icons.Rounded.QrCode2) { Zas.abrirWeb() }) else emptyList()
-    for (fila in l.chunked(5)) Row(Modifier.fillMaxWidth()) { for ((t, i, f) in fila) Column(Modifier.weight(1f).hundir(RoundedCornerShape(20.dp), tocar = f).padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(i, null, Modifier.size(28.dp), tint = cs.primary); Text(t, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }; repeat(5 - fila.size) { Spacer(Modifier.weight(1f)) } }
+    ) + listOfNotNull<Triple<String, ImageVector, () -> Unit>>(
+        if (para == null) Triple("Álbum", Icons.Rounded.PhotoLibrary) { ir(Hoja.Album) } else null,
+        if (para == null && Zas.bandeja.isEmpty()) Triple("Sin app", Icons.Rounded.QrCode2) { Zas.abrirWeb() } else null)
+    for (fila in l.chunked(4)) Row(Modifier.fillMaxWidth()) { for ((t, i, f) in fila) Column(Modifier.weight(1f).hundir(RoundedCornerShape(20.dp), tocar = f).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Icon(i, null, Modifier.size(28.dp), tint = cs.primary); Text(t, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }; repeat(4 - fila.size) { Spacer(Modifier.weight(1f)) } }
 }
 
 @android.annotation.SuppressLint("MissingPermission") private fun lugar(c: android.content.Context, para: Equipo?) {
