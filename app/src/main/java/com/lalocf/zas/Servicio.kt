@@ -49,7 +49,7 @@ object Avisos {
     }
     fun simple(c: Context, t: String, d: String) = sale(c, 60 + (t.hashCode() and 0xff), base(c, "llego").setContentTitle(t).setContentText(d).setAutoCancel(true).setContentIntent(abrir(c)).build())
     fun quitarOferta(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(2)
-    fun avance(c: Context, t: Traspaso) = sale(c, 3, base(c, "avance").setContentTitle((if (t.envia) "Mandando a " else "Recibiendo de ") + t.con.nombre).setContentText("${resumen(t.items)}, ${peso(t.velocidad)}/s").setProgress(100, (t.fraccion * 100).toInt(), false).setOngoing(true).setSilent(true).setContentIntent(abrir(c)).build())
+    fun avance(c: Context, t: Traspaso) = sale(c, 3, base(c, "avance").setContentTitle((if (t.envia) "Mandando a " else "Recibiendo de ") + t.con.nombre).setContentText(resumen(t.items) + if (t.pausado) ", en pausa" else ", ${peso(t.velocidad)}/s").setProgress(100, (t.fraccion * 100).toInt(), false).setOngoing(true).setSilent(true).setContentIntent(abrir(c)).build())
     fun sinAvance(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(3)
     fun llego(c: Context, t: Traspaso) { if (Zas.alFrente) return
         val i = t.items[0]; val txt = if (i.enOferta && t.items.size == 1 && i.c != "wifi") i.v ?: "" else resumen(t.items)

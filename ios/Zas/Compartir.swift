@@ -96,7 +96,7 @@ private struct Curso: View {
         }.padding(18).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
     private var titulo: String { let n = t.con.nombre; switch t.estado { case .listo: return "Llegó de \(n)"; case .conectando: return "Conectando con \(n)"; case .esperando: return "Esperando a que \(n) acepte"; case .pasando: return t.pausaOtro ? "\(n) lo pausó" : t.pausaMia ? "En pausa" : (t.con.tipo == "enlace" ? "Subiendo " : t.envia ? "Mandando a " : "Recibiendo de ") + n; default: return t.error ?? "No pasó" } }
-    private var detalle: String { switch t.estado { case .pasando: return ["\(peso(t.hecho)) de \(peso(t.total))", t.velocidad > 0 ? "\(peso(t.velocidad))/s" : "", cuanto(t.faltan)].filter { !$0.isEmpty }.joined(separator: ", "); case .esperando: return t.pin.map { "Debe ver el código \($0)" } ?? resumen(t.items); default: return resumen(t.items) } }
+    private var detalle: String { switch t.estado { case .pasando: return t.pausado ? "\(peso(t.hecho)) de \(peso(t.total))" : ["\(peso(t.hecho)) de \(peso(t.total))", t.velocidad > 0 ? "\(peso(t.velocidad))/s" : "", cuanto(t.faltan)].filter { !$0.isEmpty }.joined(separator: ", "); case .esperando: return t.pin.map { "Debe ver el código \($0)" } ?? resumen(t.items); default: return resumen(t.items) } }
 }
 extension Zas { func cancelar(_ t: Traspaso) { nodo.cancelar(t) } }
 
