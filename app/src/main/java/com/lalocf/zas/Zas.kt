@@ -244,7 +244,8 @@ object Zas {
             return try { (if (t != null) nodo.directo(l, p, id, null, espera)(t) else nodo.abrir(l, p, id, espera)).also { anota("por el mismo Wi-Fi con ${e.nombre}") } } catch (x: IOException) { anota("Wi-Fi ${l.joinToString()} puerto $p: ${x.message}"); null }
         }
         fun sigue() { if (t?.cancelado == true) throw IOException("cancelado") }
-        directo(e.ips, e.puerto, if (e.porRed || e.porQr || mismaRed(e.ips)) 2600 else 900)?.let { return it }; sigue()
+        val yaBt = t?.aBluetooth == true
+        if (!yaBt) directo(e.ips, e.puerto, if (e.porRed || e.porQr || mismaRed(e.ips)) 2600 else 900)?.let { return it }; sigue()
         for (i in 0 until 12) { if ((equipos[clave]?.ble ?: e.ble) != null) break; Thread.sleep(250) }
         val dev = equipos[clave]?.ble ?: e.ble
         if (dev == null) { for (p in listOf(48900, 48901, 48902) - e.puerto) directo(e.ips, p, 1100)?.let { return it }; throw IOException("no contesta") }
@@ -255,7 +256,7 @@ object Zas {
             val f = b.leerFicha(); val ips = f.textos("a").filter(::privada); val p = f.n("p").toInt(); val v = f.n("v"); val psm = f.n("l").toInt(); val suWifi = f["w"] != false; val misma = mismaRed(ips)
             anota("Bluetooth con ${e.nombre}: $ips puerto $p, versión $v, Wi-Fi ${if (suWifi) "encendido" else "apagado"}, tubo $psm; yo ${direcciones()}")
             if (id != null && p > 0) vi(Equipo(id, "", "", ips, p)); sigue()
-            if (ips.isNotEmpty() && direcciones().isNotEmpty()) {
+            if (ips.isNotEmpty() && direcciones().isNotEmpty() && !yaBt) {
                 directo(ips, p, if (misma) 2600 else 1100)?.let { return it }; sigue()
                 if (v >= 3) { // No lo alcanzo: que me llame él, que muchas veces de aquel lado sí se puede
                     val tok = codigo(8); val llamada = nodo.esperarLlamada(tok)
@@ -269,7 +270,7 @@ object Zas {
             fun porBt(): Canal { val x = b.tubo(psm); queda = true; val c = try { nodo.porTubo(x, id) } catch (y: IOException) { queda = false; throw y }; anota("por Bluetooth"); if (t != null) vigilar(t, c, b, clave); return c }
             if (t == null) { if (!puede) throw IOException("no contesta"); return porBt() }
             val mio = wifiPrendido
-            if (puede && (bytes <= CHICO || !mio || !suWifi)) try { return porBt() } catch (x: IOException) {
+            if (puede && (yaBt || bytes <= CHICO || !mio || !suWifi)) try { return porBt() } catch (x: IOException) {
                 anota("Bluetooth: ${x.message}"); sigue(); if (!mio || !suWifi) throw Nodo.PuenteRoto("Se cortó el Bluetooth. Acérquenlos un poco más, o enciendan el Wi-Fi en los dos")
                 b.close(); b = EnlaceBle.insistir(ctx) { equipos[clave]?.ble ?: dev }
             }

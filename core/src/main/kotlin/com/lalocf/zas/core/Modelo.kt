@@ -71,6 +71,8 @@ class Traspaso(val x: String, val envia: Boolean, @Volatile var con: Persona, va
     /** Se cortó y se está volviendo a conectar solo. */
     @Volatile var cortado = false; internal set
     @Volatile internal var mejorando = false
+    /** Iba por Bluetooth y se cortó: se vuelve directo a él, sin gastar tiempo buscando otra vez por el Wi-Fi. */
+    @Volatile var aBluetooth = false; internal set
     internal val uso = java.util.concurrent.Semaphore(1)
     val sabePausar get() = estado == Estado.PASANDO && (encargo || (canal?.version ?: 0) >= 2)
     private var marcaT = 0L; private var marcaN = 0L

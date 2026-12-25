@@ -49,13 +49,17 @@ try:
                     if b(text=x).exists: fotos('android pregunta'); b(text=x).click(); break
             time.sleep(.5)
         ver('llegó: ' + t, False); [print(q, sh(f'adb -s {q} logcat -d -s Zas | tail -25')) for q in S]
+        if app and not directo: a(description='Cancelar').click()
     ver('se encuentran en el mismo Wi-Fi', a(text='Dos').wait(timeout=60) and b(text='Uno').wait(timeout=60)); manda('Hola con Wi-Fi', False)
     for s in S:
         for i in range(6): sh(f'adb -s {s} shell cmd wifi forget-network {i}')
     time.sleep(25); print([sh(f'adb -s {s} shell cmd wifi status')[:160] for s in S])
     ver('se encuentran por Bluetooth', a(text='Por Bluetooth').wait(timeout=90) and b(text='Por Bluetooth').wait(timeout=90)); manda('Hola sin Wi-Fi', True); ver('lo chico va por Bluetooth', 'por Bluetooth' in sh(f"adb -s {S[0]} logcat -d -s Zas"))
     for s in S: sh(f'adb -s {s} shell svc wifi disable')
-    time.sleep(15); print([sh(f'adb -s {s} shell cmd wifi status')[:60] for s in S]); manda('una app con el Wi-Fi apagado', False, app=True, espera=400)
+    time.sleep(15); print([sh(f'adb -s {s} shell cmd wifi status')[:60] for s in S]); manda('una app con el Wi-Fi apagado', False, app=True, espera=700)
+    for s in S:
+        w = [x for x in sh(f"adb -s {s} logcat -d -s Zas | grep 'se cort'").splitlines()]; print(s, 'cortes:', len(w))
+        if w: h = w[0][6:14]; print('REG', s, w[0]); [print('REG', x[:230]) for x in sh(f"adb -s {s} logcat -d -v time -t '{w[0][:5]} {h}.000' 2>/dev/null | head -0; adb -s {s} logcat -d | grep -iE 'bluetooth|l2c|btsock|bt_|gatt|rootcanal' | awk '$2 <= \"{h}.999\"' | tail -45").splitlines()]
     for s in S: sh(f'adb -s {s} shell svc wifi enable')
     time.sleep(15)
     time.sleep(12); manda('una app por la red directa', True, app=True)

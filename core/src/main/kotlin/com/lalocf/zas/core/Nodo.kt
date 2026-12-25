@@ -184,7 +184,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
                 t.canal?.cerrar(); if (t.hecho > llevaba) { llevaba = t.hecho; intentos = 0 } // si avanzó algo, vale la pena seguir insistiendo
                 val i = e as? IOException ?: IOException(e.message ?: e.toString())
                 val seguir = t.estado == Estado.PASANDO && !t.cancelado && i !is Alto && i !is FuenteRota && (t.mejorando || intentos++ < 5)
-                if (seguir) { t.velocidad = 0; t.cortado = true; t.causa = i.toString(); oyente.traspaso(t); if (t.mejorando) t.mejorando = false else Thread.sleep(700L * intentos); continue }
+                if (seguir) { t.velocidad = 0; t.cortado = true; t.causa = i.toString(); t.aBluetooth = t.via == "bluetooth" && !t.mejorando; oyente.traspaso(t); if (t.mejorando) t.mejorando = false else Thread.sleep(700L * intentos); continue }
                 terminar(t, i); break
             }
         }

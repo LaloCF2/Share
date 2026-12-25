@@ -203,7 +203,8 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         }
         func sigue() throws { if t?.cancelado == true { throw Falla.alto(porElOtro: false) }; try Task.checkCancellation() }
         var l: [NWEndpoint] = Red.direcciones().isEmpty ? [] : e.ips.compactMap { Red.punto($0, e.puerto) }; if let p = e.punto { l.insert(p, at: 0) }
-        if let c = await directo(l, e.punto != nil || e.porQr || Red.misma(e.ips) ? 3 : 1, "\(e.ips) puerto \(e.puerto)") { return c }; try sigue()
+        let yaBt = t?.aBluetooth == true
+        if !yaBt, let c = await directo(l, e.punto != nil || e.porQr || Red.misma(e.ips) ? 3 : 1, "\(e.ips) puerto \(e.puerto)") { return c }; try sigue()
         for _ in 0..<12 where (equipos[o.clave]?.ble ?? e.ble) == nil { try await Task.sleep(nanoseconds: 250_000_000) }
         guard let b = equipos[o.clave]?.ble ?? e.ble else { throw Falla.red("no contesta") }
 
@@ -212,7 +213,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         let f = try await k.leer(Radio.fichaU), ips = (f["a"] as? [String] ?? []).filter(Red.privada), pu = Int(f.n("p")), v = f.n("v"), psm = Int(f.n("l")), suWifi = (f["w"] as? Bool) != false, misma = Red.misma(ips), mias = Red.direcciones()
         Bitacora.pon("Bluetooth con \(e.nombre): \(ips) puerto \(pu), versión \(v), Wi-Fi \(suWifi ? "encendido" : "apagado"), tubo \(psm); yo \(mias)")
         if let i = id, pu > 0 { vi(Equipo(id: i, nombre: "", tipo: "", ips: ips, puerto: pu)) }; try sigue()
-        if !ips.isEmpty, !mias.isEmpty {
+        if !ips.isEmpty, !mias.isEmpty, !yaBt {
             if let c = await directo(ips.compactMap { Red.punto($0, pu) }, misma ? 3 : 1, "\(ips) puerto \(pu)") { return c }; try sigue()
             if v >= 3, nodo.puerto > 0 { // No lo alcanzo: que me llame él, que muchas veces de aquel lado sí se puede
                 let tok = azar(8).hex, x = nodo.esperarLlamada(tok); defer { nodo.olvidarLlamada(tok) }
@@ -226,7 +227,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         }
         guard let t = t else { if psm > 0 { return try await porBt() }; throw Falla.red("no contesta") }
         let mio = Red.wifiPrendido, esIphone = ["iphone", "ipad"].contains(f.s("k") ?? e.tipo)
-        if psm > 0, t.total <= chico || !mio || !suWifi || esIphone {
+        if psm > 0, yaBt || t.total <= chico || !mio || !suWifi || esIphone {
             do { return try await porBt() } catch { Bitacora.pon("Bluetooth: \(error.localizedDescription)"); try sigue(); throw Falla.puente("Se cortó el Bluetooth. Acérquenlos un poco más, o enciendan el Wi-Fi en los dos") }
         }
         if esIphone { throw Falla.puente("No se alcanza a \(e.nombre). Enciendan el Wi-Fi en los dos, aunque no se conecten a ninguna red") }

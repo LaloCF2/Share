@@ -156,7 +156,7 @@ final class Nodo: @unchecked Sendable {
                     t.canal?.cerrar(); if t.hecho > llevaba { llevaba = t.hecho; intentos = 0 } // si avanzó algo, vale la pena seguir insistiendo
                     let mejora = t.mejorando; t.mejorando = false; var seguir = t.inicio != nil && !t.cancelado && (mejora || intentos < 5)
                     if let x = error as? Falla { switch x { case .alto, .fuente, .rechazo: seguir = false; default: break } }
-                    if seguir { t.velocidad = 0; t.cortado = true; if mejora { continue }; intentos += 1; try? await Task.sleep(nanoseconds: UInt64(intentos) * 700_000_000); continue }
+                    if seguir { t.velocidad = 0; t.cortado = true; t.aBluetooth = t.via == "bluetooth" && !mejora; if mejora { continue }; intentos += 1; try? await Task.sleep(nanoseconds: UInt64(intentos) * 700_000_000); continue }
                     await terminar(t, error); return
                 }
             }
