@@ -99,7 +99,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         vuelta += 1; reanunciar(); if vuelta % 4 == 1 { buscarNimbo() }
         if recuerdos.enlaces.contains(where: { !$0.vivo }) { recuerdos.enlaces.removeAll { !$0.vivo } }
         // Los que entraron por QR no avisan cuando se van: se les toca la puerta de vez en cuando
-        if vuelta % 3 == 0 { for e in equipos.values where e.porQr && e.punto == nil && e.ble == nil && !traspasos.contains(where: { $0.estado.vivo && $0.con.id == e.id }) { let l = e.ips.compactMap { Red.punto($0, e.puerto) }; Task { if let c = try? await Red.conectar(l, limite: 2) { c.cancel() } else { equipos[e.clave] = nil } } } }
+        if vuelta % 3 == 0 { for e in equipos.values where e.porQr && e.punto == nil && !traspasos.contains(where: { $0.estado.vivo && $0.con.id == e.id }) { let l = e.ips.compactMap { Red.punto($0, e.puerto) }; Task { if let c = try? await Red.conectar(l, limite: 2) { c.cancel() } else if equipos[e.clave]?.ble != nil { equipos[e.clave]?.porQr = false } else { equipos[e.clave] = nil } } } }
         equipos = equipos.filter { $0.value.punto != nil || $0.value.porQr || Date().timeIntervalSince($0.value.visto) < 25 }
         if ven == .diez, let d = p.object(forKey: "diez") as? Date, Date() > d { ven = .confianza }
     }

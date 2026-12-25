@@ -5,10 +5,20 @@ Está escrito dos veces: `core/` (Kotlin) e `ios/Nucleo` (Swift). Deben cambiar 
 ## Encontrarse
 - **Bonjour:** servicio `_zas._tcp`, TXT `i` (id), `n` (nombre), `k` (`android`, `tablet`, `iphone`, `ipad`, `pc`). En iPhone, también por AWDL (iPhone con iPhone sin Wi-Fi).
 - **Bluetooth:** servicio `5a617300-9b1e-4c1d-8a53-6c616c6f6366`. El anuncio trae los primeros 6 bytes del id (Android: datos del servicio; iPhone: nombre, en base64url).
-  - `…01` ficha (leer): `{i,n,k,p:puerto,a:[ip]}`
+  - `…01` ficha (leer): `{i,n,k,p:puerto,a:[ip],v:3,w:Wi-Fi encendido,l:PSM del tubo o 0}`
   - `…02` buzón (escribir): `{t:"unete",s:red,c:clave,h:ip,p:puerto,k:token,i,n,q:resumen,b:bytes}` o `{t:"pide",i,n,q,b}`
-  - `…03` red (leer): `{}` todavía no, `{no:1}` rechazado, `{s,c,h,p}` la red directa
+  - `…03` red (leer): `{}` todavía no, `{no:1}` rechazado, `{no:2}` aceptó pero no se pudo por la red (que siga por Bluetooth), `{s,c,h,p}` la red directa
 - El id es el principio (8 bytes) del SHA-256 de la llave fija del aparato.
+
+## Por dónde se manda
+El que manda prueba en este orden y se queda con el primero que sirva:
+1. **El mismo Wi-Fi**, con lo que se sabe del otro. Se insiste cada segundo.
+2. Por Bluetooth lee la ficha (la dirección o el puerto pudieron cambiar) y prueba otra vez.
+3. **Llamada de regreso (v3):** escribe `{t:"ven",a:[mis ip],p,k:token,i}` en el buzón y el otro le llama con ese `token`.
+4. **Tubo de Bluetooth (v3):** canal L2CAP sin emparejar, al PSM `l` de la ficha. Por él va la misma conversación cifrada. Se usa si pesa hasta 1 MB, si alguien tiene apagado el Wi-Fi o si son dos iPhone.
+5. **Red directa**, la de abajo. Si no se puede, se regresa al tubo.
+
+Si va por Bluetooth y aparece un Wi-Fi en común, el que manda cuelga y vuelve a llamar por ahí: sigue donde iba. El que recibe espera 15 segundos antes de darlo por perdido.
 
 ## Sin Wi-Fi en común
 - Manda un Android: arma la red, escribe `unete`; el otro entra y le llama con el `token`. Se manda por esa misma conexión.
@@ -31,12 +41,14 @@ Los primeros 4 bytes deciden: `ZAS1` es la app; `GET`, `HEAD` o `POST` es el nav
 Cada registro: largo (4 bytes) + AES-256-GCM(tipo ‖ contenido). El nonce es 4 ceros + contador de 8 bytes por sentido. Tipo `J`: JSON. Tipo `D`: datos, hasta 256 KB.
 
 ## Conversación
-- Los dos: `{t:"hola",v:2,n,k,tok?}`
+- Los dos: `{t:"hola",v:3,n,k,p:puerto,tok?}`
 - Manda: `{t:"oferta",x:id,items:[{n,s,m,d,c,v?}],mini?}`. Texto, enlace, lugar y wifi viajan en `v`.
 - Recibe: `{t:"si",desde:[bytes que ya tiene]}` o `{t:"no",por:"rechazo"|"espacio"}`
 - Por cada archivo: `{t:"item",i,desde}`, datos, `{t:"fin",i}`
 - Recibe: `{t:"listo"}`. Cualquiera puede decir `{t:"alto"}`.
 - **Pausa (v2):** cualquiera manda `{t:"pausa"}` y `{t:"sigue"}`. Mientras dura, el que manda suelta `{t:"late"}` cada 5 segundos para que la conexión siga viva. Solo se usa si el otro dijo `v` 2 o más.
+- **Acuse (v3, solo por Bluetooth):** el que recibe dice `{t:"voy",n:bytes}` cada 24 KB. El que manda no se adelanta más de 96 KB.
+- **Sonar (v3):** en lugar de la oferta, `{t:"suena"}`. Contesta `{t:"si"}` o `{t:"no"}` (solo suena para aparatos de confianza). Cualquiera lo para con `{t:"calla"}`.
 - Si se corta, el que manda vuelve a llamar con el mismo `x` y sigue sin preguntar otra vez.
 
 ## Página del navegador

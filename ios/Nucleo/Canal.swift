@@ -149,7 +149,7 @@ final class Canal: @unchecked Sendable {
     func limite(_ s: Double) {
         candado.lock(); defer { candado.unlock() }
         reloj?.cancel(); reloj = nil; if s <= 0 { return }
-        let w = DispatchWorkItem { [weak self] in self?.con.cancel() }; reloj = w; DispatchQueue.global().asyncAfter(deadline: .now() + s, execute: w)
+        let w = DispatchWorkItem { [weak self] in self?.cerrado = true; self?.con.cancel() }; reloj = w; DispatchQueue.global().asyncAfter(deadline: .now() + s, execute: w)
     }
 
     private func sellarYMandar(_ tipo: UInt8, _ d: Data) throws {
@@ -173,7 +173,8 @@ final class Canal: @unchecked Sendable {
         let (t, d) = try await leer(); guard t == "J", let o = objeto(Data(d)) else { throw Falla.red("se esperaba un mensaje") }
         if o.s("t") == "alto" { throw Falla.alto(porElOtro: true) }; return o
     }
-    func cerrar() { limite(0); con.cancel() }
+    private(set) var cerrado = false
+    func cerrar() { cerrado = true; limite(0); con.cancel() }
 
     static func cliente(_ c: Camino, _ yo: Llave) async throws -> Canal {
         let e = Llave(), mio = e.pub + yo.pub + azar(16), commit = sha(mio)

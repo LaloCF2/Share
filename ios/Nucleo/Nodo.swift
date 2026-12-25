@@ -45,6 +45,12 @@ final class Llamada: @unchecked Sendable {
     func callo(_ t: Timbre)
 }
 
+extension Oyente {
+    func conocido(_ p: Persona, _ ip: String, _ puerto: Int) {}
+    func suena(_ t: Timbre) -> Bool { false }
+    func callo(_ t: Timbre) {}
+}
+
 /// El motor: el mismo idioma que core/ en Kotlin. Si cambias algo aquí, cámbialo allá.
 final class Nodo: @unchecked Sendable {
     let yo: Llave, tipo: String; var nombre: () -> String; weak var destino: Destino?; weak var oyente: Oyente?
@@ -197,7 +203,9 @@ final class Nodo: @unchecked Sendable {
         c.limite(0)
         // Mientras se manda, alguien escucha por si el otro cancela o avisa que ya acabó
         t.pausaOtro = false; if t.pausaMia && c.version >= 2 { try await c.mandar(["t": "pausa"]) }
-        let fin = Task { () async throws -> Void in while true { let m = try await c.leerJson().s("t"); if m == "listo" { return }; _ = await self.pausas(t, m) } }
+        // El Bluetooth se traga cientos de KB antes de mandarlos: solo cuenta lo que el otro dice que ya tiene, y nunca se adelanta de más
+        let conAcuse = c.con is Tubo && c.version >= 3; var enviados = t.hecho
+        let fin = Task { () async throws -> Void in while true { let o = try await c.leerJson(), m = o.s("t"); if m == "listo" { return }; if conAcuse && m == "voy" { t.hecho = min(t.total, o.n("n")); t.medir() } else { _ = await self.pausas(t, m) } } }
         do {
             for (i, x) in f.enumerated() where !x.item.enOferta {
                 var p = inicia(i); if p == x.item.s && p > 0 { continue }
@@ -210,7 +218,9 @@ final class Nodo: @unchecked Sendable {
                     try await esperarPausa(c, t)
                     let b = (try? h.read(upToCount: Int(min(Int64(c.trozo), x.item.s - p)))) ?? Data()
                     if b.isEmpty { try? await c.mandar(["t": "alto"]); throw Falla.fuente(x.item.corto + " cambió mientras se mandaba") }
-                    try await c.mandar("D", b); p += Int64(b.count); t.hecho += Int64(b.count); t.medir()
+                    try await c.mandar("D", b); p += Int64(b.count)
+                    if conAcuse { enviados += Int64(b.count); let v = t.hecho, d = Date(); while enviados - t.hecho > 96_000 && !t.cancelado && !t.quieto { if t.canal !== c { throw Falla.red("se cortó") }; if t.hecho == v && Date().timeIntervalSince(d) > 45 { throw Falla.red("no avanza") }; try await Task.sleep(nanoseconds: 4_000_000); if c.cerrado { throw Falla.red("se cortó") } } }
+                    else { t.hecho += Int64(b.count); t.medir() }
                     if t.cancelado { try? await c.mandar(["t": "alto"]); throw Falla.alto(porElOtro: false) }
                 }
                 try await c.mandar(["t": "fin", "i": i])
@@ -320,12 +330,14 @@ final class Nodo: @unchecked Sendable {
                 c.limite(45)
                 if desde[i] == x.s && x.s > 0 { if ya[i] == nil { let u = try await des.terminar(q.id, x, t.x, i); await MainActor.run { t.lugares[i] = u } }; continue }
                 let m = try await mensaje(); guard m.s("t") == "item", m.n("i") == Int64(i), m.n("desde") == desde[i] else { throw Falla.red("orden inesperado") }
+                let acusa = c.con is Tubo && c.version >= 3; var dicho = t.hecho
                 var p = desde[i]; let f = try des.abrir(q.id, x, p); defer { try? f.close() }
                 while p < x.s {
                     c.limite(45); let (tipo, d) = try await c.leer()
                     if tipo != "D" { let q = objeto(Data(d))?.s("t"); if q == "alto" { throw Falla.alto(porElOtro: true) }; if await pausas(t, q) { continue }; throw Falla.red("se esperaban datos") }
                     guard p + Int64(d.count) <= x.s else { throw Falla.red("datos de más") }
                     try f.write(contentsOf: d); p += Int64(d.count); t.hecho += Int64(d.count); t.medir()
+                    if acusa, t.hecho - dicho >= 24_000 || p == x.s { dicho = t.hecho; try await c.mandar(["t": "voy", "n": dicho]) }
                     if t.cancelado { throw Falla.alto(porElOtro: false) }
                 }
                 guard try await mensaje().s("t") == "fin" else { throw Falla.red("faltó el final") }

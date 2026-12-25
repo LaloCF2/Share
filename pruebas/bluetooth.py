@@ -55,7 +55,7 @@ try:
     ver('se encuentran por Bluetooth', a(text='Por Bluetooth').wait(timeout=90) and b(text='Por Bluetooth').wait(timeout=90)); manda('Hola sin Wi-Fi', True); ver('lo chico va por Bluetooth', 'por Bluetooth' in sh(f"adb -s {S[0]} logcat -d -s Zas"))
     time.sleep(12); manda('una app por la red directa', True, app=True)
     for s in S: sh(f'adb -s {s} shell svc wifi disable')
-    time.sleep(15); print([sh(f'adb -s {s} shell cmd wifi status')[:60] for s in S]); manda('una app con el Wi-Fi apagado', False, app=True, espera=200)
+    time.sleep(15); print([sh(f'adb -s {s} shell cmd wifi status')[:60] for s in S]); manda('una app con el Wi-Fi apagado', False, app=True, espera=400)
     for s in S: sh(f'adb -s {s} shell svc wifi enable')
     time.sleep(15)
     # Un iPhone que manda sin Wi-Fi en común: su parte la hace una app aparte, con los mismos pasos de Zas.swift

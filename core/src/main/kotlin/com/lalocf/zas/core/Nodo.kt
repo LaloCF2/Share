@@ -220,7 +220,9 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
         // Mientras se manda, alguien tiene que escuchar por si el otro cancela o avisa que ya acabó
         val fin = CompletableFuture<Boolean>(); c.socket.soTimeout = 0
         t.pausaOtro = false; if (t.pausaMia && c.version >= 2) c.json("t" to "pausa")
-        hilos.execute { try { while (true) { val m = c.leerJson(); if (m.s("t") == "listo") { fin.complete(true); break }; pausas(t, m.s("t")) } } catch (e: IOException) { fin.completeExceptionally(e); c.cerrar() } }
+        // El Bluetooth se traga cientos de KB antes de mandarlos: solo cuenta lo que el otro dice que ya tiene, y nunca se adelanta de más
+        val conAcuse = c.socket is Tubo && c.version >= 3; var enviados = t.hecho
+        hilos.execute { try { while (true) { val m = c.leerJson(); if (m.s("t") == "listo") { fin.complete(true); break }; if (conAcuse && m.s("t") == "voy") { t.hecho = m.n("n").coerceIn(0, t.total); t.medir() } else pausas(t, m.s("t")) } } catch (e: IOException) { fin.completeExceptionally(e); c.cerrar() } }
         try {
             val b = ByteArray(c.bloque + 1)
             for ((i, f) in fuentes.withIndex()) {
@@ -233,7 +235,9 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
                         esperarPausa(c, t); var n = 0; val quiero = minOf(c.bloque.toLong(), it.s - p).toInt()
                         while (n < quiero) { val k = try { en.read(b, 1 + n, quiero - n) } catch (x: IOException) { -1 }; if (k <= 0) break; n += k }
                         if (n < quiero) { c.json("t" to "alto"); throw FuenteRota("${it.n.substringAfterLast('/')} cambió mientras se mandaba") }
-                        c.mandar('D', b, n); p += n; t.hecho += n; t.medir()
+                        c.mandar('D', b, n); p += n
+                        if (conAcuse) { enviados += n; val v = t.hecho; val lim = System.nanoTime() + 45_000_000_000; while (enviados - t.hecho > VENTANA && !t.cancelado && !t.pausado) { if (c.cerrado) throw IOException("cerrado"); if (t.hecho == v && System.nanoTime() > lim) throw IOException("no avanza"); Thread.sleep(4) } }
+                        else { t.hecho += n; t.medir() }
                         if (t.cancelado) { c.json("t" to "alto"); throw Alto(false) }
                     }
                 }
@@ -295,6 +299,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
         }
         oyente.traspaso(t)
     }
+    private companion object { const val VENTANA = 96_000L }
     class PuenteRoto(m: String) : IOException(m)
 
     fun cancelar(t: Traspaso) {
@@ -354,6 +359,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
             for ((i, it) in items.withIndex()) {
                 if (it.enOferta) continue
                 if (desde[i] == it.s && it.s > 0) { if (!tr.lugares.containsKey(i)) tr.lugares[i] = destino.terminar(quien.id, it); continue }
+                val acusa = c.socket is Tubo && c.version >= 3; var dicho = tr.hecho
                 val m = mensaje(); if (m.s("t") != "item" || m.n("i") != i.toLong() || m.n("desde") != desde[i]) throw IOException("orden inesperado")
                 tr.actual = i; var p = desde[i]
                 destino.abrir(quien.id, it, p).use { sal ->
@@ -362,6 +368,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
                         if (c.tipo != 'D') { val m = try { Json.objeto(String(c.claro, 1, n)).s("t") } catch (_: IllegalArgumentException) { null }; if (m == "alto") throw Alto(true); if (pausas(tr, m)) continue; throw IOException("se esperaban datos") }
                         if (p + n > it.s) throw IOException("datos de más")
                         sal.write(c.claro, 1, n); p += n; tr.hecho += n; tr.medir()
+                        if (acusa && (tr.hecho - dicho >= 24_000 || p == it.s)) { dicho = tr.hecho; c.json("t" to "voy", "n" to dicho) }
                         if (tr.cancelado) throw Alto(false)
                     }
                 }

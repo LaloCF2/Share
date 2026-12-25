@@ -110,7 +110,7 @@ object Zas {
             android.content.IntentFilter().apply { addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED); addAction(WifiManager.WIFI_STATE_CHANGED_ACTION) }, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
         principal.post(limpieza)
     }
-    private val cambioRed = Runnable { misIps = direcciones(); equipos.entries.filter { it.value.porRed && it.value.ble == null }.forEach { equipos.remove(it.key) }; vecinos.reiniciar(); radio.cambioFicha() }
+    private val cambioRed = Runnable { misIps = direcciones(); equipos.toMap().forEach { (k, e) -> if (e.ble == null && e.porRed) equipos.remove(k) else if (e.porQr && !mismaRed(e.ips)) { if (e.ble == null) equipos.remove(k) else equipos[k] = e.copy(porQr = false, porRed = false) } }; vecinos.reiniciar(); radio.cambioFicha() }
 
     private val cambioRadio = Runnable { for ((k, e) in equipos.toMap()) if (e.ble != null && ctx.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.isEnabled != true) equipos[k] = e.copy(ble = null); refrescar() }
 
@@ -132,7 +132,7 @@ object Zas {
             for ((k, e) in equipos.toMap()) if (!e.porQr && !e.porRed && t - e.visto > 25_000) equipos.remove(k)
             ajustes.revisarDiez { refrescar() }; if (aLaVista && ++vuelta % 4 == 1) buscarNimbo()
             // Los que entraron por QR no avisan cuando se van: se les toca la puerta de vez en cuando
-            if (vuelta % 3 == 0) for (e in equipos.values.filter { it.porQr && !it.porRed && it.ble == null }) if (traspasos.none { it.estado.vivo && it.con.id == e.id }) fondo.execute { if (!nodo.alcanza(e.ips, e.puerto)) principal.post { equipos.remove(e.clave) } }
+            if (vuelta % 3 == 0) for (e in equipos.values.filter { it.porQr && !it.porRed }) if (traspasos.none { it.estado.vivo && it.con.id == e.id }) fondo.execute { if (!nodo.alcanza(e.ips, e.puerto)) principal.post { equipos[e.clave]?.let { if (it.ble == null) equipos.remove(it.clave) else equipos[it.clave] = it.copy(porQr = false) } } }
             enlaces.removeAll { !it.vivo }
             // Hay módems que se comen los anuncios: si nadie aparece en esta red, se toca puerta por puerta
             if (aLaVista && vuelta >= 2 && t - barrido > 60_000 && equipos.values.none { it.porRed || it.porQr }) misIps.firstOrNull { privada(it) && !Puente.esMia(it) }?.let { mia -> barrido = t; fondo.execute { nodo.barrer(mia) { p, ip, pu -> vi(Equipo(p.id, p.nombre, p.tipo, listOf(ip), pu, porQr = true)) } } }

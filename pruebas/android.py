@@ -22,7 +22,7 @@ open('/tmp/envia/grande.bin', 'wb').write(os.urandom(80_000_000)); open('/tmp/en
 os.environ['ZAS_LLAVE'] = '/tmp/llave'
 def otro(): return subprocess.Popen(['java', '-jar', JAR, 'recibir', '/tmp/recibe'], stdout=open('/tmp/compa.txt', 'a'), stderr=subprocess.STDOUT, env={**os.environ, 'ZAS_LLAVE': '/tmp/llave-compu'})
 compa = otro(); sh('adb forward tcp:49900 tcp:48900')
-def mandar(*a, nombre='Laptop de Ana'): sh('adb forward tcp:49900 tcp:48900'); return subprocess.Popen(['java', '-jar', JAR, 'mandar', '127.0.0.1:49900', *a], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, 'ZAS_NOMBRE': nombre})
+def mandar(*a, nombre='Laptop de Ana', llave='/tmp/llave'): sh('adb forward tcp:49900 tcp:48900'); return subprocess.Popen(['java', '-jar', JAR, 'mandar', '127.0.0.1:49900', *a], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, 'ZAS_NOMBRE': nombre, 'ZAS_LLAVE': llave})
 
 d = u2.connect(); d.implicitly_wait(12); adb('settings put system font_scale 1.0'); d.app_start(PK)
 def toca(t, s=12, parte=False):
@@ -92,9 +92,9 @@ if i and API >= 30:
 d(description='Ubicar aparatos').click(); ver('lista para ubicar', d(text='Está cerca').wait(timeout=8)); foto('aparatos'); d(text='Compu de prueba').click(); ver('abre ubicar', d(text='Hacer sonar').wait(timeout=8)); time.sleep(1); foto('ubicar')
 d(text='Hacer sonar').click(); ver('hace sonar al otro', d(text='Dejar de sonar').wait(timeout=12) and 'SUENA' in open('/tmp/compa.txt').read()); foto('sonando'); d(text='Dejar de sonar').click(); time.sleep(2); ver('lo calla', 'CALLO' in open('/tmp/compa.txt').read())
 toca('Probar la conexión'); ver('prueba la conexión', d(textContains='mismo Wi-Fi').wait(timeout=20)); time.sleep(1); d.swipe_ext('up', .7); foto('probar'); d.press('back'); time.sleep(1)
-def sonar(): return subprocess.Popen(['java', '-jar', JAR, 'sonar', '127.0.0.1:49900', '20'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, 'ZAS_NOMBRE': 'Laptop de Ana'})
+def sonar(): return subprocess.Popen(['java', '-jar', JAR, 'sonar', '127.0.0.1:49900', '20'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, 'ZAS_NOMBRE': 'Tablet de Leo', 'ZAS_LLAVE': '/tmp/llave-leo'})
 p = sonar(); o, _ = p.communicate(timeout=40); ver('sin confianza no suena', 'TIMBRE no' in o, o[-300:])
-p = mandar('texto:confía en mí'); d(textContains='Aceptar siempre').wait(timeout=20); d(textContains='Aceptar siempre').click(); toca('Aceptar'); p.communicate(timeout=30)
+p = mandar('texto:confía en mí', nombre='Tablet de Leo', llave='/tmp/llave-leo'); d(textContains='Aceptar siempre').wait(timeout=20); d(textContains='Aceptar siempre').click(); toca('Aceptar'); p.communicate(timeout=30)
 p = sonar(); ver('suena si es de confianza', d(text='Aquí está').wait(timeout=15)); foto('timbre'); d(text='Aquí está').click(); o, _ = p.communicate(timeout=40); ver('avisa que lo encontraron', 'TIMBRE listo' in o, o[-300:])
 # Pausa
 open('/tmp/envia/pesado.bin', 'wb').write(os.urandom(1000) * 1_500_000); p = mandar('/tmp/envia/pesado.bin'); d(text='Aceptar').wait(timeout=25); d.jsonrpc.setConfigurator({'waitForIdleTimeout': 50}); toca('Aceptar'); t0 = time.time(); ver('la pregunta se quita al aceptar', d(textContains='quiere mandarte algo').wait_gone(timeout=3))
