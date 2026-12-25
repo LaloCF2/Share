@@ -93,13 +93,15 @@ class Radio(private val c: Context) {
     @Volatile private var ficha = ByteArray(0)
 
     fun cambioFicha() { ficha = Zas.ficha().toByteArray() }
-    @Synchronized fun poner(anunciar: Boolean, buscar: Boolean) {
+    private var eraSuave = false
+    @Synchronized fun poner(anunciar: Boolean, buscar: Boolean, suave: Boolean = false) {
         cambioFicha()
         val a = ad; if (a == null || !bluetoothPermitido(c) || !a.isEnabled) { anuncia = null; escucha = null; servidor = null; return }
         try {
             if (anunciar && anuncia == null) { abrirServidor(); anunciar(a) }
             if (!anunciar && anuncia != null) { a.bluetoothLeAdvertiser?.stopAdvertising(anuncia); anuncia = null; servidor?.close(); servidor = null }
-            if (buscar && escucha == null) escuchar(a)
+            if (escucha != null && eraSuave != suave) { a.bluetoothLeScanner?.stopScan(escucha); escucha = null }
+            if (buscar && escucha == null) { eraSuave = suave; escuchar(a) }
             if (!buscar && escucha != null) { a.bluetoothLeScanner?.stopScan(escucha); escucha = null }
         } catch (_: Exception) {}
     }
@@ -152,7 +154,7 @@ class Radio(private val c: Context) {
             override fun onScanFailed(e: Int) { escucha = null }
         }
         escucha = cb
-        s.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICIO)).build()), ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb)
+        s.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICIO)).build()), ScanSettings.Builder().setScanMode(if (eraSuave) ScanSettings.SCAN_MODE_LOW_POWER else ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb)
     }
 
     companion object {

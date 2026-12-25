@@ -39,7 +39,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import com.lalocf.zas.*
 import com.lalocf.zas.core.*
 
-sealed class Hoja { data object Visible : Hoja(); data object Escanear : Hoja(); data class Elegir(val para: Equipo?) : Hoja(); data class Aparato(val e: Equipo) : Hoja(); data class Escribir(val para: Equipo?) : Hoja(); data class Wifi(val para: Equipo?) : Hoja(); data class Apps(val para: Equipo?) : Hoja() }
+sealed class Hoja { data object Visible : Hoja(); data object Enlazar : Hoja(); data object Album : Hoja(); data object Nube : Hoja(); data object Escanear : Hoja(); data class Elegir(val para: Equipo?) : Hoja(); data class Aparato(val e: Equipo) : Hoja(); data class Escribir(val para: Equipo?) : Hoja(); data class Wifi(val para: Equipo?) : Hoja(); data class Apps(val para: Equipo?) : Hoja() }
 
 @Composable fun Base(cerrar: () -> Unit, c: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(cerrar, sheetState = rememberModalBottomSheetState(true), shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 22.dp, end = 22.dp, bottom = 24.dp), content = c)
@@ -55,6 +55,39 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
         null -> {}
         is Hoja.Escanear -> LaunchedEffect(Unit) { ir(null); escaner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false).setPrompt("Apunta al QR que sale en “Sin app” del otro aparato")) }
         is Hoja.Elegir -> Base({ ir(null) }) { Text(if (h.para != null) "¿Qué le mandas a ${h.para.nombre}?" else "Agregar", Modifier.padding(bottom = 16.dp), style = MaterialTheme.typography.headlineSmall); Opciones(h.para, { ir(it) }) { ir(null) } }
+        is Hoja.Album -> Base({ ir(null) }) {
+            var n by remember { mutableStateOf("") }; Text("Álbum entre varios", style = MaterialTheme.typography.headlineSmall)
+            Text("Todos escanean un QR, suben sus fotos y se llevan las de los demás. No necesitan la app; lo que suban se guarda también en tu teléfono.", Modifier.padding(top = 4.dp, bottom = 14.dp), color = cs.onSurfaceVariant)
+            OutlinedTextField(n, { n = it.take(40) }, Modifier.fillMaxWidth(), label = { Text("Nombre del álbum") }, placeholder = { Text("Cumple de Ana") }, singleLine = true, shape = RoundedCornerShape(18.dp)); Spacer(Modifier.height(14.dp))
+            if (Zas.bandeja.isNotEmpty()) Text("Empieza con lo que ya elegiste: ${resumen(Zas.bandeja.map { it.item })}.", Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            Grande("Abrir el álbum", Modifier.fillMaxWidth()) { ir(null); Zas.abrirAlbum(n) }
+        }
+        is Hoja.Enlazar -> Base({ ir(null) }) {
+            var dias by remember { mutableIntStateOf(3) }; var clave by remember { mutableStateOf("") }; var tope by remember { mutableIntStateOf(0) }
+            val l = Zas.bandeja.filter { !it.item.enOferta }; val no = Zas.nube.rechazados(l.map { it.item }); val gordo = l.any { it.item.s >= 5_000_000_000 }
+            Text("Enlace para alguien lejos", style = MaterialTheme.typography.headlineSmall)
+            Text("Se sube a storage.to, un servicio gratis, y se borra solo al vencer. No va cifrado de punta a punta: para algo privado, ponle contraseña.", Modifier.padding(top = 4.dp, bottom = 18.dp), color = cs.onSurfaceVariant)
+            Text("Se vence en", style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (d in 1..7) if (!gordo || d <= 3) FilterChip(dias == d, { dias = d }, { Text(if (d == 1) "1 día" else "$d días", Modifier.padding(vertical = 8.dp)) }, shape = CircleShape) }
+            Text("Descargas", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (d in listOf(0, 1, 5, 20, 100)) FilterChip(tope == d, { tope = d }, { Text(if (d == 0) "Sin límite" else if (d == 1) "Solo 1" else "Hasta $d", Modifier.padding(vertical = 8.dp)) }, shape = CircleShape) }
+            OutlinedTextField(clave, { clave = it.take(60) }, Modifier.fillMaxWidth().padding(vertical = 8.dp), label = { Text("Contraseña (opcional)") }, supportingText = if (clave.length in 1..3) {{ Text("Mínimo 4 letras o números") }} else null, singleLine = true, keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password), shape = RoundedCornerShape(18.dp))
+            if (gordo) Text("Un archivo de más de 5 GB dura 3 días como máximo.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            if (no.isNotEmpty()) Text("storage.to no acepta apps ni programas (${no.first().n.substringAfterLast('/')}). Quítalo para poder crear el enlace.", Modifier.padding(vertical = 8.dp), color = cs.error)
+            if (l.isEmpty()) Text("Agrega al menos un archivo o una foto. Un texto lo puedes mandar directo por mensaje.", Modifier.padding(vertical = 8.dp), color = cs.error)
+            Spacer(Modifier.height(8.dp)); Grande("Crear enlace", Modifier.fillMaxWidth(), activo = l.isNotEmpty() && no.isEmpty() && clave.length !in 1..3) { Zas.crearEnlace(l, Enlaces.Limite(if (gordo) minOf(dias, 3) else dias, clave.ifEmpty { null }, tope.takeIf { it > 0 })); ir(null) }
+        }
+        is Hoja.Nube -> Base({ ir(null) }) {
+            var l by remember { mutableStateOf<List<Nimbo>?>(null) }; var cual by remember { mutableStateOf<Nimbo?>(null) }; var clave by remember { mutableStateOf("") }; var mal by remember { mutableStateOf<String?>(null) }; var va by remember { mutableStateOf(false) }
+            fun busca() { l = null; Zas.fondo.execute { val x = Nimbo.buscar(2500); Zas.principal.post { l = x; cual = x.firstOrNull() } } }; LaunchedEffect(Unit) { busca() }
+            Text("Conectar con Nimbo", style = MaterialTheme.typography.headlineSmall); val x = l
+            Text(if (x == null) "Buscando tu nube en este Wi-Fi…" else if (x.isEmpty()) "No se encontró. Abre Nimbo en el aparato que hace de servidor y conéctate a su mismo Wi-Fi." else "Tu nube va a aparecer junto a los demás aparatos. Lo que le mandes queda en Mi nube, carpeta Zas.", Modifier.padding(top = 4.dp, bottom = 14.dp), color = cs.onSurfaceVariant)
+            if (x == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else if (x.isEmpty()) Grande("Buscar otra vez", Modifier.fillMaxWidth(), suave = true) { busca() } else {
+                if (x.size > 1) for (n in x) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { cual = n }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) { RadioButton(cual == n, null); Text(n.nombre, Modifier.padding(start = 12.dp)) } else Text(x[0].nombre, style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(clave, { clave = it; mal = null }, Modifier.fillMaxWidth().padding(vertical = 12.dp), label = { Text("Contraseña de Nimbo") }, isError = mal != null, supportingText = mal?.let { m -> { Text(m) } }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password), shape = RoundedCornerShape(18.dp))
+                Grande(if (va) "Entrando…" else "Conectar", Modifier.fillMaxWidth(), activo = clave.isNotEmpty() && !va) { va = true; Zas.fondo.execute { val r = try { cual!!.entrar(clave, Zas.ajustes.nombre) } catch (e: Exception) { Zas.principal.post { mal = e.message ?: "No se pudo entrar"; va = false }; null }; if (r != null) Zas.principal.post { Zas.ponerNimbo(r); Zas.aviso = "Listo, ${r.nombre} ya aparece en Zas"; ir(null) } } }
+            }
+        }
         is Hoja.Visible -> Base({ ir(null) }) {
             Text("¿Quién te ve?", Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.headlineSmall)
             for (v in Ven.entries) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).clickable { Zas.ajustes.ven = v; Zas.refrescar(); ir(null) }.padding(vertical = 12.dp, horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -118,7 +151,7 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
         Triple("Carpeta", Icons.Rounded.Folder) { carpeta.launch(null) },
         Triple("Ubicación", Icons.Rounded.Place) { if (tiene(c, Manifest.permission.ACCESS_FINE_LOCATION)) { cerrar(); lugar(c, para) } else pLugar.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
         Triple("Wi-Fi", Icons.Rounded.Wifi) { ir(Hoja.Wifi(para)) },
-    ) + if (para == null && Zas.bandeja.isEmpty()) listOf<Triple<String, ImageVector, () -> Unit>>(Triple("Sin app", Icons.Rounded.QrCode2) { Zas.abrirWeb() }) else emptyList()
+    ) + if (para == null) listOf<Triple<String, ImageVector, () -> Unit>>(Triple("Álbum", Icons.Rounded.PhotoLibrary) { ir(Hoja.Album) }) else emptyList<Triple<String, ImageVector, () -> Unit>>() + if (para == null && Zas.bandeja.isEmpty()) listOf<Triple<String, ImageVector, () -> Unit>>(Triple("Sin app", Icons.Rounded.QrCode2) { Zas.abrirWeb() }) else emptyList()
     for (fila in l.chunked(5)) Row(Modifier.fillMaxWidth()) { for ((t, i, f) in fila) Column(Modifier.weight(1f).hundir(RoundedCornerShape(20.dp), tocar = f).padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(i, null, Modifier.size(28.dp), tint = cs.primary); Text(t, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }; repeat(5 - fila.size) { Spacer(Modifier.weight(1f)) } }
 }
@@ -152,13 +185,24 @@ private fun android.content.Context.mainExecutorCompat() = androidx.core.content
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Grande("Rechazar", Modifier.weight(1f), suave = true) { p.responder(false) }; Grande("Aceptar", Modifier.weight(1f)) { p.responder(true) } }
 }
 
+@Composable fun HojaEnlace(e: Enlace) {
+    val c = LocalContext.current; val cs = MaterialTheme.colorScheme; val f = java.text.SimpleDateFormat("EEEE d 'de' MMMM", java.util.Locale("es")).format(java.util.Date(e.caduca))
+    Base({ Zas.enlaceListo = null }) {
+        Text("Tu enlace está listo", style = MaterialTheme.typography.headlineSmall); Text("${e.nombre}, ${peso(e.bytes)}. Funciona hasta el $f${if (e.clave) " y pide la contraseña" else ""}.", Modifier.padding(top = 4.dp, bottom = 16.dp), color = cs.onSurfaceVariant)
+        Qr(e.url, Modifier.widthIn(max = 250.dp).align(Alignment.CenterHorizontally), "QR del enlace"); Text(e.url.removePrefix("https://"), Modifier.align(Alignment.CenterHorizontally).padding(14.dp), style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Grande("Copiar", Modifier.weight(1f), suave = true) { Acciones.copiar(c, e.url) }; Grande("Compartir", Modifier.weight(1f)) { Acciones.compartirTexto(c, e.url) } }
+        TextButton({ Zas.borrarEnlace(e); Zas.enlaceListo = null }, Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp)) { Text("Borrar ahora") }
+    }
+}
+
 @Composable fun HojaWeb() {
+    val alb = Zas.nodo.web.album
     val c = LocalContext.current; val cs = MaterialTheme.colorScheme; val red = Zas.redPropia; val ip = red?.ip ?: Zas.misIps.firstOrNull(); var arma by remember { mutableStateOf(false) }
     val permisos = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     val n = Zas.bandeja.size
-    Base({ Zas.cerrarWeb() }) {
-        Text("Sin app", style = MaterialTheme.typography.headlineSmall)
-        Text(if (n > 0) "El otro escanea y descarga ${resumen(Zas.bandeja.map { it.item })}. También puede mandarte cosas." else "El otro escanea y te manda lo que quiera desde su navegador.", Modifier.padding(top = 4.dp, bottom = 16.dp), color = cs.onSurfaceVariant)
+    Base({ Zas.webOculta = true }) {
+        Text(alb?.nombre ?: "Sin app", style = MaterialTheme.typography.headlineSmall)
+        Text(if (alb != null) "Que todos escaneen este QR. " + (if (Zas.aportes == 0) "Aquí vas a ver cuántas fotos llegan." else "Ya llegaron ${Zas.aportes}, y también están en tu teléfono.") else if (n > 0) "El otro escanea y descarga ${resumen(Zas.bandeja.map { it.item })}. También puede mandarte cosas." else "El otro escanea y te manda lo que quiera desde su navegador.", Modifier.padding(top = 4.dp, bottom = 16.dp), color = cs.onSurfaceVariant)
         if (red != null) { Text("1. Que entre a esta red", style = MaterialTheme.typography.titleMedium); Text("Red ${red.ssid}\nContraseña ${red.clave}", Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             Qr("WIFI:T:WPA;S:${red.ssid};P:${red.clave};;", Modifier.widthIn(max = 230.dp).align(Alignment.CenterHorizontally), "QR para entrar a la red"); Text("2. Que abra esta página", Modifier.padding(top = 22.dp, bottom = 10.dp), style = MaterialTheme.typography.titleMedium) }
         if (ip != null) { val u = Zas.nodo.web.enlace(ip); Qr(u, Modifier.widthIn(max = if (red != null) 230.dp else 280.dp).align(Alignment.CenterHorizontally), "QR de la página"); Text(u.substringBefore('#'), Modifier.align(Alignment.CenterHorizontally).padding(12.dp).clickable { Acciones.copiar(c, u.substringBefore('#')) }, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
@@ -167,8 +211,8 @@ private fun android.content.Context.mainExecutorCompat() = androidx.core.content
         Spacer(Modifier.height(16.dp))
         if (red == null) Grande(if (arma) "Creando la red…" else "No compartimos Wi-Fi", Modifier.fillMaxWidth(), suave = ip != null, activo = !arma) {
             if (!tiene(c, *permisosCerca())) permisos.launch(permisosCerca()) else { arma = true; Zas.fondo.execute { val r = try { Puente.crear(c) } catch (e: Exception) { Zas.decir(e.message ?: "No se pudo crear la red"); null }; Zas.principal.post { arma = false; if (Zas.web) Zas.redPropia = r } } } }
-        Spacer(Modifier.height(10.dp)); Grande("Cerrar", Modifier.fillMaxWidth()) { Zas.cerrarWeb() }
-        Text("Al cerrar, la página deja de funcionar.", Modifier.fillMaxWidth().padding(top = 10.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+        Spacer(Modifier.height(10.dp)); Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Grande("Seguir en Zas", Modifier.weight(1f), suave = true) { Zas.webOculta = true }; Grande(if (alb != null) "Cerrar álbum" else "Cerrar", Modifier.weight(1f)) { Zas.cerrarWeb() } }
+        Text(if (alb != null) "Al cerrarlo ya nadie puede entrar. Lo que subieron se queda contigo." else "Al cerrar, la página deja de funcionar.", Modifier.fillMaxWidth().padding(top = 10.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
     }
 }
 

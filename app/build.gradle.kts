@@ -4,7 +4,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "com.lalocf.zas"
     compileSdk = 35
-    defaultConfig { applicationId = "com.lalocf.zas"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1.0" }
+    defaultConfig { applicationId = "com.lalocf.zas"; minSdk = 26; targetSdk = 35; versionCode = 2; versionName = "0.2.0" }
     signingConfigs {
         System.getenv("ZAS_LLAVE")?.let { ruta ->
             create("zas") { storeFile = file(ruta); storeType = "PKCS12"; keyAlias = "zas"; storePassword = System.getenv("ZAS_CLAVE"); keyPassword = System.getenv("ZAS_CLAVE") }

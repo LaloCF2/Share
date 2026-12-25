@@ -34,7 +34,9 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
                 val u = if (i.action == Intent.ACTION_SEND) listOfNotNull(i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)) else i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: emptyList()
                 val t = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim(); pagina = 0
+                val para = i.getStringExtra("android.intent.extra.shortcut.ID")?.removePrefix("zas-")
                 Zas.fondo.execute { val l = u.filter { it.authority != "com.lalocf.zas.archivos" && it.scheme == "content" }.mapNotNull { Cosas.deUri(this, it) } + (if (u.isEmpty() && !t.isNullOrEmpty()) listOf(Cosas.textoLargo(this, t)) else emptyList())
+                    if (para != null && l.isNotEmpty()) { Atajos.quien(para)?.let { (n, k) -> return@execute Zas.mandarA(para, n, k, l) } }
                     Zas.principal.post { Zas.bandeja.clear(); Zas.bandeja.addAll(l); if (l.isEmpty()) Zas.aviso = "No se pudo leer lo que compartiste" } }
             }
             Intent.ACTION_VIEW -> i.data?.let { conectar(it) }
@@ -44,6 +46,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Entiende el QR de Zas (http://ip:puerto/clave#id) y los enlaces zas://conectar?h=ip&p=puerto&i=id */
         fun conectar(u: Uri) {
+            // El QR de un álbum es para el navegador, tenga uno la app o no
+            if (u.scheme == "http" && u.fragment == "album") { try { Zas.ctx.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { Zas.decir("No hay navegador para abrir el álbum") }; return }
+            if (u.scheme == "zas" && u.host == "para") return
             val ip: String; val p: Int; val id: String?
             if (u.scheme == "zas") { ip = u.getQueryParameter("h") ?: return; p = u.getQueryParameter("p")?.toIntOrNull() ?: return; id = u.getQueryParameter("i") }
             else { ip = u.host ?: return Zas.decir("Ese QR no es de Zas"); p = u.port; id = u.fragment }

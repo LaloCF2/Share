@@ -21,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -52,11 +54,13 @@ import com.lalocf.zas.core.*
                 Barra(act)
             }
         }
+        CapaVuelos()
         SnackbarHost(sn, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 84.dp)) { Snackbar(it, shape = RoundedCornerShape(24.dp)) }
     }
     HojaAbierta(hoja) { hoja = it }
     Zas.entrante?.let { HojaOferta(it) } ?: Zas.pedido?.let { HojaPedido(it) }
-    if (Zas.web) HojaWeb()
+    if (Zas.web && !Zas.webOculta) HojaWeb()
+    Zas.enlaceListo?.let { HojaEnlace(it) }
     if (Zas.ajustes.bienvenida) Bienvenida { Zas.ajustes.bienvenida = false; permisos.launch(permisosCerca() + (if (android.os.Build.VERSION.SDK_INT >= 33) arrayOf(android.Manifest.permission.POST_NOTIFICATIONS) else emptyArray()) + (if (android.os.Build.VERSION.SDK_INT <= 28) arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else emptyArray())) }
 }
 
@@ -89,6 +93,7 @@ import com.lalocf.zas.core.*
     val cs = MaterialTheme.colorScheme; val v = Zas.ajustes.ven
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Zas", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall)
+        if (Zas.equipos.values.any { it.id in Zas.ajustes.confianza }) { val c = LocalContext.current; IconButton({ Zas.pasarCopiado(c) }) { Icon(Icons.Rounded.ContentPasteGo, "Pasar lo copiado a mis aparatos") } }
         IconButton({ abrir(Hoja.Escanear) }) { Icon(Icons.Rounded.QrCodeScanner, "Escanear un QR de Zas") }
     }
     Row(Modifier.hundir(CircleShape) { abrir(Hoja.Visible) }.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -125,9 +130,9 @@ import com.lalocf.zas.core.*
                 Column(Modifier.width(lado + 44.dp).padding(6.dp).graphicsLayer { scaleX = s; scaleY = s; alpha = s }.hundir(RoundedCornerShape(30.dp), largo = { h.performHapticFeedback(HapticFeedbackType.LongPress); abrir(Hoja.Aparato(e)) }) {
                     if (Zas.bandeja.isEmpty()) abrir(Hoja.Elegir(e)) else { if (Zas.ajustes.vibrar) h.performHapticFeedback(HapticFeedbackType.LongPress); Zas.enviar(e, Zas.bandeja.toList()) }
                 }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Vaso(e.id, e.tipo, if (t != null && (t.estado == Estado.PASANDO || t.estado == Estado.LISTO)) t.fraccion else -1f, t != null && (t.estado == Estado.CONECTANDO || t.estado == Estado.ESPERANDO), t?.estado == Estado.LISTO, Modifier.size(lado))
+                    Vaso(e.id, e.tipo, if (t != null && (t.estado == Estado.PASANDO || t.estado == Estado.LISTO)) t.fraccion else -1f, t != null && (t.estado == Estado.CONECTANDO || t.estado == Estado.ESPERANDO), t?.estado == Estado.LISTO, Modifier.size(lado).onGloballyPositioned { Vuelos.aparatos[e.clave] = it.boundsInRoot().center })
                     Spacer(Modifier.height(6.dp)); Text(e.nombre.ifEmpty { "Zas" }, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(when { t == null -> if (e.porRed || e.porQr) "Mismo Wi-Fi" else "Por Bluetooth"; t.estado == Estado.CONECTANDO -> "Conectando"; t.estado == Estado.ESPERANDO -> "Esperando"; t.estado == Estado.PASANDO -> "${(t.fraccion * 100).toInt()} %"; t.estado == Estado.LISTO -> "Listo"; else -> "No pasó" }, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                    Text(when { t == null -> if (e.tipo == "nube") "Tu nube" else if (e.porRed || e.porQr) "Mismo Wi-Fi" else "Por Bluetooth"; t.pausado -> "En pausa"; t.estado == Estado.CONECTANDO -> "Conectando"; t.estado == Estado.ESPERANDO -> "Esperando"; t.estado == Estado.PASANDO -> "${(t.fraccion * 100).toInt()} %"; t.estado == Estado.LISTO -> "Listo"; else -> "No pasó" }, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                 }
             }
         }
@@ -152,7 +157,17 @@ import com.lalocf.zas.core.*
     }
 }
 
+/** Con algo en la bandeja se puede elegir también a quien no está: queda en espera. */
+@Composable private fun NoEstan() {
+    val l = Zas.conocidos.entries.filter { it.key.take(12) !in Zas.equipos && it.key !in Zas.ajustes.bloqueados }.sortedByDescending { it.key in Zas.ajustes.confianza }.take(8); if (Zas.bandeja.isEmpty() || l.isEmpty()) return
+    Column(Modifier.padding(horizontal = 8.dp)) { Text("No están cerca. Se manda cuando aparezcan", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { for ((id, q) in l) Row(Modifier.hundir(CircleShape) { Zas.esperar(id, q.first, q.second, Zas.bandeja.toList()) }.background(MaterialTheme.colorScheme.surface).padding(start = 6.dp, end = 16.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Vaso(id, q.second, -1f, false, false, Modifier.size(34.dp).graphicsLayer { alpha = .55f }); Text(q.first, style = MaterialTheme.typography.labelLarge) } } }
+}
+
 @Composable private fun EnCurso() {
+    if (Zas.web && Zas.webOculta) Tarjeta { Renglon(Icons.Rounded.PhotoLibrary, Zas.nodo.web.album?.nombre ?: "Sin app", if (Zas.nodo.web.album != null) "Álbum abierto, ${Zas.aportes} recibidas" else "La página sigue abierta", fin = { TextButton({ Zas.cerrarWeb() }) { Text("Cerrar") } }) { Zas.webOculta = false } }
+    for (p in Zas.espera) key(p.x) { if (!p.va) Tarjeta { Renglon(Icons.Rounded.Schedule, "Para ${p.nombre}, cuando aparezca", resumen(p.cosas.map { it.first }), fin = { IconButton({ Zas.yaNoEsperar(p) }) { Icon(Icons.Rounded.Close, "Ya no mandarlo") } }) } }
+    NoEstan()
     @Suppress("UNUSED_EXPRESSION") Zas.pulso
     val cs = MaterialTheme.colorScheme; val l = Zas.traspasos.filter { it.estado.vivo && !(it.estado == Estado.ESPERANDO && !it.envia) || (!it.estado.vivo && System.currentTimeMillis() - it.fin < 9000 && it.estado != Estado.LISTO) || (it.estado == Estado.LISTO && !it.envia && System.currentTimeMillis() - it.fin < 9000) }.takeLast(3)
     LaunchedEffect(l.size, Zas.traspasos.size) { kotlinx.coroutines.delay(9200); Zas.pulso++ }
@@ -160,10 +175,12 @@ import com.lalocf.zas.core.*
     for (t in l) key(t.x) { Tarjeta(relleno = PaddingValues(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(when (t.estado) { Estado.LISTO -> "Llegó de ${t.con.nombre}"; Estado.CONECTANDO -> "Conectando con ${t.con.nombre}"; Estado.ESPERANDO -> "Esperando a que ${t.con.nombre} acepte"; Estado.PASANDO -> (if (t.envia) "Mandando a " else "Recibiendo de ") + t.con.nombre; else -> t.error ?: "No pasó" }, style = MaterialTheme.typography.titleMedium)
+                Text(when (t.estado) { Estado.LISTO -> "Llegó de ${t.con.nombre}"; Estado.CONECTANDO -> "Conectando con ${t.con.nombre}"; Estado.ESPERANDO -> "Esperando a que ${t.con.nombre} acepte"; Estado.PASANDO -> if (t.pausaOtro) "${t.con.nombre} lo pausó" else if (t.pausaMia) "En pausa" else (if (t.con.tipo == "enlace") "Subiendo " else if (t.envia) "Mandando a " else "Recibiendo de ") + t.con.nombre; else -> t.error ?: "No pasó" }, style = MaterialTheme.typography.titleMedium)
                 Text(when (t.estado) { Estado.PASANDO -> listOf("${peso(t.hecho)} de ${peso(t.total)}", if (t.velocidad > 0) "${peso(t.velocidad)}/s" else "", cuanto(t.faltan)).filter { it.isNotEmpty() }.joinToString(", "); Estado.ESPERANDO -> t.pin?.let { "Debe ver el código $it" } ?: resumen(t.items); else -> resumen(t.items) }, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             }
+            if (t.sabePausar) IconButton({ Zas.nodo.pausar(t, !t.pausaMia) }) { Icon(if (t.pausaMia) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (t.pausaMia) "Seguir" else "Pausar") }
             if (t.estado.vivo) IconButton({ Zas.nodo.cancelar(t) }) { Icon(Icons.Rounded.Close, "Cancelar") }
+            else if (t.lugares[0]?.let { Zas.mods[it] } == true) TextButton({ Acciones.aFunkVault(c, t.items[0], t.lugares[0]!!) }) { Text("Abrir en FunkVault") }
             else if (t.estado == Estado.LISTO && t.items.size == 1) TextButton({ Acciones.abrir(c, t.items[0], t.lugares[0]) }) { Text(if (t.items[0].c == "texto") "Copiar" else if (t.items[0].c == "wifi") "Guardar red" else "Abrir") }
         }
         if (t.estado == Estado.PASANDO) { val f by animateFloatAsState(t.fraccion, tween(200), label = "f"); LinearProgressIndicator({ f }, Modifier.fillMaxWidth().padding(top = 10.dp, end = 12.dp).height(6.dp), drawStopIndicator = {}) }
@@ -179,9 +196,9 @@ import com.lalocf.zas.core.*
             Column(Modifier.weight(1f)) { Text(resumen(b.map { it.item }), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis); val p = b.sumOf { it.item.s }; Text((if (p > 0) peso(p) + ". " else "") + "Toca a quién se lo mandas", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant) }
             IconButton({ b.clear() }) { Icon(Icons.Rounded.Close, "Quitar todo") }
         }
-        LazyRow(Modifier.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { itemsIndexed(b.take(40)) { i, f ->
+        LazyRow(Modifier.padding(vertical = 14.dp).onGloballyPositioned { val r = it.boundsInRoot(); Vuelos.bandeja = androidx.compose.ui.geometry.Offset(r.left + r.width * .2f, r.center.y) }, horizontalArrangement = Arrangement.spacedBy(10.dp)) { itemsIndexed(b.take(40)) { i, f ->
             Box(Modifier.size(76.dp).hundir(RoundedCornerShape(20.dp)) { if (i < b.size) b.removeAt(i) }.semantics { contentDescription = "Quitar ${f.item.n}" }) { Mini(f, f.item.c, Modifier.fillMaxSize()) { Miniaturas.de(c, f) }
                 Icon(Icons.Rounded.Close, null, Modifier.align(Alignment.TopEnd).padding(5.dp).size(20.dp).clip(CircleShape).background(Color(0x99000000)).padding(3.dp), tint = Color.White) } } }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Grande("Agregar", Modifier.weight(1f), suave = true) { abrir(Hoja.Elegir(null)) }; Grande("Sin app", Modifier.weight(1f), suave = true) { Zas.abrirWeb() } }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Grande("Agregar", Modifier.weight(1f), suave = true) { abrir(Hoja.Elegir(null)) }; Grande("Enlace", Modifier.weight(1f), suave = true) { abrir(Hoja.Enlazar) }; Grande("Sin app", Modifier.weight(1f), suave = true) { Zas.abrirWeb() } }
     }
 }

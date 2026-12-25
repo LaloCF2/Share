@@ -41,6 +41,8 @@ object Cosas {
 
     /** Puede tardar si el archivo está en la nube: se llama fuera de la pantalla. */
     fun deUri(c: Context, u: Uri, nombre: String? = null): Fuente? = try {
+        // Con esto se puede volver a mandar otro día; no todas las apps lo permiten
+        try { c.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
         var n = nombre; var s = -1L
         if (u.scheme == "content") try { c.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { q -> if (q.moveToFirst()) { if (n == null) n = q.getString(0); if (!q.isNull(1)) s = q.getLong(1) } } } catch (_: Exception) {}
         val m = c.contentResolver.getType(u) ?: mime(n ?: u.path ?: "") ?: "application/octet-stream"
@@ -53,6 +55,16 @@ object Cosas {
             FuenteArchivo(f, clase(m, nom), nom, m)
         } else FuenteUri(c, u, Item(Item.limpiar(nom), s, m, 0, clase(m, nom)))
     } catch (_: Exception) { null }
+
+    fun direccion(f: Fuente): String = when (f) { is FuenteUri -> f.uri.toString(); is FuenteArchivo -> f.f.path; else -> "" }
+    fun reabrir(c: Context, i: Item, d: String): Fuente? { if (i.enOferta) return FuenteTexto(i); if (d.isEmpty()) return null
+        return try { val f = if (d.startsWith("content:")) FuenteUri(c, Uri.parse(d), i) else object : Fuente { override val item = i; override fun abrir(desde: Long) = File(d).inputStream().also { it.channel.position(desde) } }; f.abrir(0).close(); f } catch (_: Exception) { null } }
+    /** Un texto o un enlace que va a un lugar donde solo caben archivos. */
+    fun comoArchivo(c: Context, i: Item): Fuente { val f = File(cache(c), if (i.c == "enlace") "Enlace.txt" else if (i.c == "lugar") "Ubicación.txt" else if (i.c == "wifi") "Wi-Fi.txt" else "Texto.txt"); f.writeText(if (i.c == "wifi") Acciones.wifiDe(i).let { "Red: ${it.first}\nContraseña: ${it.second}" } else i.v ?: ""); return FuenteArchivo(f, mime = "text/plain") }
+    fun hayFunkVault(c: Context) = try { c.packageManager.getPackageInfo("com.lalocf.funkvault", 0); true } catch (_: Exception) { false }
+    /** Un zip se revisa por dentro; un .rar o .7z no se puede abrir aquí, así que se le deja a FunkVault. */
+    fun esMod(c: Context, i: Item, l: String): Boolean { if (!hayFunkVault(c)) return false; if (!i.n.endsWith(".zip", true)) return true
+        return try { if (l.startsWith("content:")) c.contentResolver.openFileDescriptor(Uri.parse(l), "r")!!.use { d -> java.io.FileInputStream(d.fileDescriptor).use { Mods.parece(Zip.indice(it.channel)) } } else File(l).inputStream().use { Mods.parece(Zip.indice(it.channel)) } } catch (_: Exception) { false } }
 
     fun carpeta(c: Context, arbol: Uri): List<Fuente> {
         val l = ArrayList<Fuente>(); val raiz = DocumentsContract.getTreeDocumentId(arbol)

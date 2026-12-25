@@ -42,11 +42,12 @@ object Avisos {
     private fun base(c: Context, canal: String) = NotificationCompat.Builder(c, canal).setSmallIcon(R.drawable.ic_zas).setColor(0xFFD3224C.toInt())
     @SuppressLint("MissingPermission") private fun sale(c: Context, id: Int, n: Notification) = try { c.getSystemService(NotificationManager::class.java).notify(id, n) } catch (_: Exception) {}
 
-    fun fijo(c: Context) = base(c, "fijo").setContentTitle("Listo para recibir").setContentText("Te ven: ${Zas.ajustes.ven.titulo.lowercase()}").setOngoing(true).setSilent(true).setContentIntent(abrir(c)).addAction(0, "Dejar de aparecer", boton(c, "nadie")).build()
+    fun fijo(c: Context) = base(c, "fijo").setContentTitle("Listo para recibir").setContentText("Te ven: ${Zas.ajustes.ven.titulo.lowercase()}").setOngoing(true).setSilent(true).setContentIntent(abrir(c)).addAction(0, "Pasar lo copiado", PendingIntent.getActivity(c, 71, Intent(c, PasarCopiado::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)).addAction(0, "Dejar de aparecer", boton(c, "nadie")).build()
     fun oferta(c: Context, titulo: String, texto: String, mini: String?) {
         val n = base(c, "ofertas").setContentTitle(titulo).setContentText(texto).setPriority(NotificationCompat.PRIORITY_MAX).setCategory(NotificationCompat.CATEGORY_CALL).setContentIntent(abrir(c)).setTimeoutAfter(170_000).addAction(0, "Rechazar", boton(c, "no")).addAction(0, "Aceptar", boton(c, "si"))
         Miniaturas.deTexto(mini)?.let { n.setLargeIcon(it).setStyle(NotificationCompat.BigPictureStyle().bigPicture(it).bigLargeIcon(null as android.graphics.Bitmap?)) }; sale(c, 2, n.build())
     }
+    fun simple(c: Context, t: String, d: String) = sale(c, 60 + (t.hashCode() and 0xff), base(c, "llego").setContentTitle(t).setContentText(d).setAutoCancel(true).setContentIntent(abrir(c)).build())
     fun quitarOferta(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(2)
     fun avance(c: Context, t: Traspaso) = sale(c, 3, base(c, "avance").setContentTitle((if (t.envia) "Mandando a " else "Recibiendo de ") + t.con.nombre).setContentText("${resumen(t.items)}, ${peso(t.velocidad)}/s").setProgress(100, (t.fraccion * 100).toInt(), false).setOngoing(true).setSilent(true).setContentIntent(abrir(c)).build())
     fun sinAvance(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(3)
@@ -70,6 +71,19 @@ class Mosaico : TileService() {
     companion object { fun refrescar(c: Context) = try { requestListeningState(c, ComponentName(c, Mosaico::class.java)) } catch (_: Exception) {} }
 }
 
+/** Para pasar lo copiado con un toque desde los ajustes rápidos. */
+class MosaicoCopiado : TileService() {
+    override fun onStartListening() { qsTile?.run { state = Tile.STATE_INACTIVE; updateTile() } }
+    @SuppressLint("StartActivityAndCollapseDeprecated") override fun onClick() { val i = Intent(this, PasarCopiado::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(PendingIntent.getActivity(this, 72, i, PendingIntent.FLAG_IMMUTABLE)) else @Suppress("DEPRECATION") startActivityAndCollapse(i) }
+}
+/** Android solo deja leer lo copiado a la app que está al frente: esta ventana invisible se abre, lo lee y se va. */
+class PasarCopiado : Activity() {
+    private var ya = false
+    override fun onCreate(b: android.os.Bundle?) { super.onCreate(b); Zas.encender(); Zas.enPantalla(true) }
+    override fun onWindowFocusChanged(f: Boolean) { if (f && !ya) { ya = true; Zas.pasarCopiado(this); Zas.principal.postDelayed({ Zas.aviso?.let { t -> if (!Zas.alFrente) { android.widget.Toast.makeText(applicationContext, t, android.widget.Toast.LENGTH_SHORT).show(); Zas.aviso = null } } }, 5600); Zas.principal.postDelayed({ finish(); if (!Zas.alFrente) Zas.enPantalla(false) }, 700) } }
+}
+
 /** Qué se hace con cada cosa que llegó. */
 object Acciones {
     fun copiar(c: Context, t: String) { c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Zas", t)); if (Build.VERSION.SDK_INT < 33) Zas.decir("Copiado") }
@@ -84,6 +98,8 @@ object Acciones {
         else -> { val u = lugar?.let { uri(c, it) } ?: return Zas.decir("Ya no está en el teléfono")
             if (i.n.endsWith(".apks", true)) instalarPartes(c, u) else ir(c, Intent(Intent.ACTION_VIEW).setDataAndType(u, if (i.c == "app") "application/vnd.android.package-archive" else if (i.c == "contacto") "text/x-vcard" else c.contentResolver.getType(u) ?: "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Ninguna app abre este tipo de archivo") }
     } }
+    fun aFunkVault(c: Context, i: Item, l: String) { val u = uri(c, l); ir(c, Intent(Intent.ACTION_SEND).setPackage("com.lalocf.funkvault").setType(if (i.n.endsWith(".rar", true)) "application/vnd.rar" else if (i.n.endsWith(".7z", true)) "application/x-7z-compressed" else "application/zip").putExtra(Intent.EXTRA_STREAM, u).apply { clipData = ClipData.newRawUri("", u) }.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "FunkVault no lo pudo abrir") }
+    fun compartirTexto(c: Context, t: String) = ir(c, Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null), "No se pudo compartir")
     fun compartir(c: Context, r: Registro) {
         val u = ArrayList(r.lugares.values.map { uri(c, it) }); val t = r.items.mapNotNull { it.v }.joinToString("\n")
         val i = if (u.isEmpty()) Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t) else Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

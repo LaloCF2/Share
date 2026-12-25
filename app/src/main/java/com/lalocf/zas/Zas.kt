@@ -64,13 +64,27 @@ object Zas {
     var alFrente = false
     private var encendido = false
 
+    /** Aparatos con los que ya se ha tratado: id → nombre|tipo. Sirven para mandarles algo aunque no estén cerca. */
+    val conocidos = mutableStateMapOf<String, Pair<String, String>>()
+    val espera = mutableStateListOf<Pendiente>()
+    val enlaces = mutableStateListOf<Enlace>()
+    var enlaceListo by mutableStateOf<Enlace?>(null)
+    var nimbo by mutableStateOf<Nimbo?>(null)
+    /** Lo recibido que resultó ser un mod de FNF: lugar → sí o no. */
+    val mods = mutableStateMapOf<String, Boolean>()
+    var webOculta by mutableStateOf(false)
+    var aportes by mutableStateOf(0)
+    val nube by lazy { Enlaces(ajustes.visitante) }
+
     private lateinit var radio: Radio
     private lateinit var vecinos: Vecinos
 
     fun preparar(c: Context) {
         ctx = c.applicationContext; ajustes = Ajustes(ctx); guardado = Guardado(ctx)
         nodo = Nodo(ajustes.llave, { ajustes.nombre }, tipoPropio(), guardado, oyente)
-        historial.addAll(Registro.leer(ctx)); radio = Radio(ctx); vecinos = Vecinos(ctx); Avisos.canales(ctx)
+        historial.addAll(Registro.leer(ctx)); Guardadito.cargar(ctx); radio = Radio(ctx); vecinos = Vecinos(ctx); Avisos.canales(ctx); Sonidos.preparar(ctx)
+        nodo.web.reabrir = { i, l -> if (l.startsWith("content:")) FuenteUri(ctx, android.net.Uri.parse(l), i) else FuenteArchivo(File(l), i.c, i.n, i.m) }
+        nodo.web.mini = { f -> Miniaturas.de(ctx, f, 320)?.let { b -> java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 76, it) }.toByteArray() } }
         fondo.execute { File(ctx.cacheDir, "envio").listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 86_400_000) it.deleteRecursively() } }
     }
 
@@ -98,17 +112,20 @@ object Zas {
     fun refrescar() {
         misIps = direcciones(); if (nodo.puerto == 0) return
         val visible = ajustes.ven != Ven.NADIE
-        vecinos.poner(anunciar = visible, buscar = aLaVista); radio.poner(anunciar = visible, buscar = aLaVista)
-        if (visible && ajustes.siempre) Servicio.encender(ctx) else if (!haySesion()) Servicio.apagar(ctx)
+        val busca = aLaVista || espera.isNotEmpty()
+        vecinos.poner(anunciar = visible, buscar = busca); radio.poner(anunciar = visible, buscar = busca, suave = !aLaVista)
+        if (visible && ajustes.siempre || espera.isNotEmpty()) Servicio.encender(ctx) else if (!haySesion()) Servicio.apagar(ctx)
         Mosaico.refrescar(ctx)
     }
     fun enPantalla(si: Boolean) { aLaVista = si; if (encendido) refrescar() }
 
+    private var vuelta = 0
     private val limpieza = object : Runnable {
         override fun run() {
             val t = System.currentTimeMillis()
             for ((k, e) in equipos.toMap()) if (!e.porQr && !e.porRed && t - e.visto > 25_000) equipos.remove(k)
-            ajustes.revisarDiez { refrescar() }
+            ajustes.revisarDiez { refrescar() }; if (aLaVista && ++vuelta % 4 == 1) buscarNimbo()
+            enlaces.removeAll { !it.vivo }
             principal.postDelayed(this, 5000)
         }
     }
@@ -129,19 +146,73 @@ object Zas {
             id = if (e.id.length > v.id.length) e.id else v.id, nombre = e.nombre.ifEmpty { v.nombre }, tipo = e.tipo.ifEmpty { v.tipo },
             ips = (e.ips + v.ips).distinct().take(6), puerto = if (e.puerto > 0) e.puerto else v.puerto, ble = e.ble ?: v.ble,
             porRed = e.porRed || v.porRed, porQr = e.porQr || v.porQr, visto = System.currentTimeMillis())
+        equipos[e.clave]?.let { aparecio(it) }; if (v == null) Atajos.publicar(ctx)
     }
     fun seFue(clave: String) = principal.post { equipos[clave]?.let { if (it.ble != null) equipos[clave] = it.copy(porRed = false) else if (!it.porQr) equipos.remove(clave) } }
 
     // ------------------------------------------------------------ mandar
 
-    fun enviar(e: Equipo, cosas: List<Fuente>) {
-        if (cosas.isEmpty()) return
+    /** Con un toque, a alguien que quizá no está: si aparece en 8 segundos se manda; si no, queda en espera. */
+    fun mandarA(id: String, nombre: String, tipo: String, cosas: List<Fuente>) {
+        if (cosas.isEmpty()) return; val fin = System.currentTimeMillis() + 8000
+        fun ver() { val e = equipos[id.take(12)]; if (e != null) enviar(e, cosas) else if (System.currentTimeMillis() < fin) principal.postDelayed({ ver() }, 300) else esperar(id, nombre, tipo, cosas) }
+        principal.post { if (equipos[id.take(12)] == null) aviso = "Buscando a $nombre…"; ver() }
+    }
+    /** Se guarda una copia: así puede mandarse mañana, aunque la app se haya cerrado. */
+    fun esperar(id: String, nombre: String, tipo: String, cosas: List<Fuente>) = fondo.execute {
+        val d = File(ctx.filesDir, "espera/" + codigo(6)); val total = cosas.sumOf { it.item.s }
+        try {
+            if (total > guardado.libre() - 300_000_000L) throw IOException("No hay espacio para dejarlo en espera")
+            d.mkdirs(); val l = cosas.mapIndexed { i, f -> if (f.item.enOferta) f.item to "" else { val x = File(d, "$i"); f.abrir(0).use { e -> x.outputStream().use { e.copyTo(it, 1 shl 18) } }; if (x.length() != f.item.s) throw IOException("No se pudo leer ${f.item.n}"); f.item to x.path } }
+            principal.post { espera.add(Pendiente(d.name, id, nombre, tipo, l)); Guardadito.guardar(ctx); refrescar(); aviso = "Se manda cuando aparezca $nombre"; equipos[id.take(12)]?.let { aparecio(it) } }
+        } catch (e: Exception) { d.deleteRecursively(); decir(e.message ?: "No se pudo dejar en espera") }
+    }
+    fun yaNoEsperar(p: Pendiente) { espera.remove(p); Guardadito.guardar(ctx); fondo.execute { File(ctx.filesDir, "espera/${p.x}").deleteRecursively() }; refrescar() }
+    private fun aparecio(e: Equipo) {
+        val p = espera.firstOrNull { it.id.take(12) == e.clave && !it.va && System.currentTimeMillis() - it.intento > 45_000 } ?: return
+        p.va = true; p.intento = System.currentTimeMillis()
+        enviar(e, p.cosas.map { (i, r) -> if (r.isEmpty()) FuenteTexto(i) else object : Fuente { override val item = i; override fun abrir(desde: Long) = File(r).inputStream().also { it.channel.position(desde) } } }) { t ->
+            p.va = false; if (t.estado == Estado.LISTO || t.estado == Estado.RECHAZADO || t.estado == Estado.CANCELADO) yaNoEsperar(p); if (t.estado == Estado.LISTO && !alFrente) Avisos.simple(ctx, "Ya le llegó a ${p.nombre}", resumen(t.items)) }
+    }
+
+    /** Lo último que se copió, a todos los aparatos de confianza que estén cerca. */
+    fun pasarCopiado(c: Context) {
+        val d = try { c.getSystemService(android.content.ClipboardManager::class.java).primaryClip } catch (_: Exception) { null }; val i = if ((d?.itemCount ?: 0) > 0) d!!.getItemAt(0) else null
+        val t = i?.coerceToText(c)?.toString(); val u = i?.uri; if (u == null && t.isNullOrBlank()) return decir("No hay nada copiado")
+        fondo.execute { val f = (if (u != null) Cosas.deUri(c, u) else Cosas.textoLargo(ctx, t!!)) ?: return@execute decir("No se pudo leer lo copiado")
+            principal.post { val fin = System.currentTimeMillis() + 5000
+                fun ver() { val l = equipos.values.filter { it.id in ajustes.confianza }; if (l.isNotEmpty()) { l.forEach { enviar(it, listOf(f)) }; aviso = "Lo copiado va para ${l.joinToString(" y ") { it.nombre }}" } else if (System.currentTimeMillis() < fin) principal.postDelayed({ ver() }, 300) else aviso = if (ajustes.confianza.isEmpty()) "Primero marca tus aparatos como de confianza" else "Ningún aparato de confianza está cerca" }; ver() } }
+    }
+
+    fun reenviar(r: Registro) = fondo.execute { val l = r.fuentes(ctx); if (l.isEmpty()) decir("Ya no se puede leer lo que mandaste. Elígelo otra vez") else { if (l.size < r.items.size) decir("Van ${l.size} de ${r.items.size}: lo demás ya no está"); mandarA(r.id, r.con, r.tipo, l) } }
+
+    // ------------------------------------------------------------ enlaces y Nimbo
+
+    fun crearEnlace(cosas: List<Fuente>, lim: Enlaces.Limite) = fondo.execute {
+        val l = cosas.filter { !it.item.enOferta }; val nombre = resumen(l.map { it.item }); val junto = l.size > 10 || l.any { '/' in it.item.n }; var f = l; var tmp: File? = null
+        try { if (junto) { decir("Juntando todo en un zip…"); val d = File(ctx.cacheDir, "envio/" + System.nanoTime()).apply { mkdirs() }; tmp = d; val z = File(d, "Zas ${l.size} archivos.zip"); if (Zip.peso(l) < 0) throw IOException("Es demasiado para un solo zip. Manda menos archivos"); z.outputStream().buffered(1 shl 18).use { Zip.escribir(l, it) }; f = listOf(FuenteArchivo(z, mime = "application/zip")) } }
+        catch (e: IOException) { tmp?.deleteRecursively(); return@execute decir(e.message ?: "No se pudo juntar") }
+        nodo.encargo(Persona("enlace", "tu enlace", "enlace"), f.map { it.item }, null) { t ->
+            try { val e = nube.crear(f, nombre, lim, t); principal.post { enlaces.add(0, e); Guardadito.guardar(ctx); enlaceListo = e; if (!alFrente) Avisos.simple(ctx, "Tu enlace está listo", nombre) } } finally { tmp?.deleteRecursively() } }
+    }
+    fun borrarEnlace(e: Enlace) = fondo.execute { try { nube.borrar(e); principal.post { enlaces.remove(e); Guardadito.guardar(ctx); aviso = "Enlace borrado" } } catch (x: Exception) { decir(x.message ?: "No se pudo borrar") } }
+
+    private fun buscarNimbo() { val n = nimbo ?: return; fondo.execute { Nimbo.buscar(900).firstOrNull { it.id == n.id }?.let { x -> if (x.ip != n.ip || x.puerto != n.puerto) principal.post { nimbo = n.con(x.ip, x.puerto); Guardadito.guardar(ctx) }; vi(Equipo("nimbo", n.nombre, "nube", listOf(x.ip), x.puerto)) } } }
+    fun ponerNimbo(n: Nimbo?) { nimbo = n; Guardadito.guardar(ctx); equipos.remove("nimbo"); buscarNimbo() }
+
+    fun enviar(e: Equipo, cosas: List<Fuente>, alFinal: ((Traspaso) -> Unit)? = null) {
+        if (cosas.isEmpty()) return; Vuelos.lanzar(e.clave, cosas); if (alFrente) Sonidos.envio()
+        if (e.tipo == "nube") { val n = nimbo ?: return; val l = cosas.map { if (it.item.enOferta) Cosas.comoArchivo(ctx, it.item) else it }; fondo.execute { nodo.encargo(Persona("nimbo", n.nombre, "nube"), l.map { it.item }, null) { n.subir(l, it) }.also { anotarFuentes(it, l) } }; return }
         fondo.execute {
             val mini = cosas.firstOrNull { it.item.c == "foto" || it.item.c == "video" }?.let { Miniaturas.enTexto(ctx, it) }
             val items = cosas.map { it.item }; val bytes = items.sumOf { it.s }; val clave = e.clave
-            nodo.enviar(Persona(e.id, e.nombre, e.tipo), cosas, mini) { t -> llamar(clave, e, t, resumen(items), bytes) }
+            val t = nodo.enviar(Persona(e.id, e.nombre, e.tipo), cosas, mini) { t -> llamar(clave, e, t, resumen(items), bytes) }; anotarFuentes(t, cosas)
+            if (alFinal != null) principal.post(object : Runnable { override fun run() { if (t.estado.vivo) principal.postDelayed(this, 300) else alFinal(t) } })
         }
     }
+
+    private val origenes = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+    private fun anotarFuentes(t: Traspaso, l: List<Fuente>) { origenes[t.x] = l.map { Cosas.direccion(it) } }
 
     private fun llamar(clave: String, original: Equipo, t: Traspaso, que: String, bytes: Long): Canal {
         val e = equipos[clave] ?: original; val id = e.id.takeIf { it.length == 16 }
@@ -227,12 +298,15 @@ object Zas {
             if (t.estado.vivo) { if (!pulsando) { pulsando = true; candados(true); if (aLaVista) Servicio.encender(ctx); principal.post(pulsar) } }
             else {
                 if (t.estado != Estado.LISTO) android.util.Log.w("Zas", "${t.estado} con ${t.con.nombre}: ${t.error} (${t.causa})")
-                if (t.inicio > 0 || t.envia) anotar(t)
+                if ((t.inicio > 0 || t.envia) && t.con.tipo != "enlace") anotar(t)
+                if (t.con.id.length == 16 && t.estado == Estado.LISTO) { conocidos[t.con.id] = t.con.nombre to t.con.tipo; Guardadito.guardar(ctx); Atajos.publicar(ctx) }
+                if (t.estado == Estado.LISTO && !t.envia) { if (alFrente) { Sonidos.llego(); Vuelos.llegar(t.con.id.take(12), t) }; revisarMods(t); nodo.web.album?.let { aportes = it.cosas.size } }
                 if (t.estado == Estado.LISTO && !t.envia) { Avisos.llego(ctx, t); if (t.items.size == 1 && t.items[0].c in setOf("texto", "enlace") && ajustes.copiar) Acciones.copiar(ctx, t.items[0].v ?: "") }
             }
         } }
     }
-    private fun anotar(t: Traspaso) { val r = Registro.de(t); val i = historial.indexOfFirst { it.x == r.x && it.envia == r.envia }; if (i >= 0) historial.removeAt(i); historial.add(0, r); while (historial.size > 300) historial.removeAt(historial.size - 1); guardarHistorial() }
+    private fun anotar(t: Traspaso) { val r = Registro.de(t, origenes.remove(t.x) ?: emptyList()); val i = historial.indexOfFirst { it.x == r.x && it.envia == r.envia }; if (i >= 0) historial.removeAt(i); historial.add(0, r); while (historial.size > 300) historial.removeAt(historial.size - 1); guardarHistorial() }
+    private fun revisarMods(t: Traspaso) = fondo.execute { t.items.forEachIndexed { i, x -> val l = t.lugares[i]; if (l != null && Mods.comprimido(x.n)) { val si = Cosas.esMod(ctx, x, l); principal.post { mods[l] = si } } } }
     fun guardarHistorial() { val l = historial.toList(); fondo.execute { Registro.guardar(ctx, l) } }
 
     // El Wi-Fi y el procesador se quedan despiertos solo mientras algo pasa
@@ -240,7 +314,8 @@ object Zas {
     private val wifi by lazy { @Suppress("DEPRECATION") ctx.getSystemService(WifiManager::class.java).createWifiLock(if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "zas:wifi").apply { setReferenceCounted(false) } }
     private fun candados(si: Boolean) { try { if (si) { cpu.acquire(3_600_000); wifi.acquire() } else { if (cpu.isHeld) cpu.release(); if (wifi.isHeld) wifi.release() } } catch (_: Exception) {} }
 
-    fun abrirWeb() { nodo.web.abrir(); nodo.web.ofrece = bandeja.toList(); web = true; Servicio.encender(ctx) }
+    fun abrirAlbum(n: String) { abrirWeb(); nodo.web.album = Web.Album(n.trim().take(40).ifEmpty { "Álbum" }); aportes = 0 }
+    fun abrirWeb() { if (web) cerrarWeb(); webOculta = false; nodo.web.abrir(); nodo.web.ofrece = bandeja.toList(); web = true; Servicio.encender(ctx) }
     fun cerrarWeb() { nodo.web.cerrar(); web = false; if (redPropia != null) { redPropia = null; Puente.soltarLuego(ctx, 0) }; refrescar() }
 }
 
@@ -263,6 +338,8 @@ class Ajustes(c: Context) {
     var copiar by bool("copiar", true)
     var coloresSistema by bool("dinamico", false)
     var vibrar by bool("vibrar", true)
+    var sonidos by bool("sonidos", true)
+    val visitante: String = p.getString("visitante", null) ?: ("zas-" + codigo(16)).also { p.edit().putString("visitante", it).apply() }
     var bienvenida by bool("bienvenida", true)
     private val _tema = mutableIntStateOf(p.getInt("tema", 0))
     var tema: Int get() = _tema.intValue; set(v) { _tema.intValue = v; p.edit().putInt("tema", v).apply() }
@@ -277,14 +354,15 @@ class Ajustes(c: Context) {
     fun bloquear(id: String, n: String, si: Boolean) { if (id.length != 16) return; poner("bloqueados", if (si) bloqueados + (id to n) else bloqueados - id); if (si) poner("confianza", confianza - id) }
 }
 
-data class Registro(val x: String, val envia: Boolean, val con: String, val tipo: String, val items: List<Item>, val lugares: Map<Int, String>, val cuando: Long, val estado: Estado) {
+data class Registro(val x: String, val envia: Boolean, val con: String, val tipo: String, val items: List<Item>, val lugares: Map<Int, String>, val cuando: Long, val estado: Estado, val id: String = "", val origen: List<String> = emptyList()) {
+    fun fuentes(c: Context): List<Fuente> = if (origen.size != items.size) emptyList() else items.indices.mapNotNull { Cosas.reabrir(c, items[it], origen[it]) }
     val listo get() = estado == Estado.LISTO
     companion object {
-        fun de(t: Traspaso) = Registro(t.x, t.envia, t.con.nombre, t.con.tipo, t.items.take(200), t.lugares.toMap(), System.currentTimeMillis(), t.estado)
+        fun de(t: Traspaso, origen: List<String>) = Registro(t.x, t.envia, t.con.nombre, t.con.tipo, t.items.take(200), t.lugares.toMap(), System.currentTimeMillis(), t.estado, t.con.id, origen.take(200))
         private fun f(c: Context) = File(c.filesDir, "historial.json")
         fun leer(c: Context): List<Registro> = try {
-            Json.lista(f(c).readText()).map { @Suppress("UNCHECKED_CAST") (it as Map<String, Any?>) }.map { o -> Registro(o.s("x")!!, o["e"] == true, o.s("c") ?: "", o.s("k") ?: "", o.objetos("i").map { Item.de(it) }, (o["l"] as? Map<*, *>)?.entries?.associate { it.key.toString().toInt() to it.value.toString() } ?: emptyMap(), o.n("t"), Estado.valueOf(o.s("s")!!)) }
+            Json.lista(f(c).readText()).map { @Suppress("UNCHECKED_CAST") (it as Map<String, Any?>) }.map { o -> Registro(o.s("x")!!, o["e"] == true, o.s("c") ?: "", o.s("k") ?: "", o.objetos("i").map { Item.de(it) }, (o["l"] as? Map<*, *>)?.entries?.associate { it.key.toString().toInt() to it.value.toString() } ?: emptyMap(), o.n("t"), Estado.valueOf(o.s("s")!!), o.s("p") ?: "", o.textos("o")) }
         } catch (_: Exception) { emptyList() }
-        @Synchronized fun guardar(c: Context, l: List<Registro>) = try { val t = File(c.filesDir, "historial.tmp"); t.writeText(Json.texto(l.map { mapOf("x" to it.x, "e" to it.envia, "c" to it.con, "k" to it.tipo, "i" to it.items.map { i -> i.mapa() }, "l" to it.lugares, "t" to it.cuando, "s" to it.estado.name) })); t.renameTo(f(c)); Unit } catch (_: Exception) {}
+        @Synchronized fun guardar(c: Context, l: List<Registro>) = try { val t = File(c.filesDir, "historial.tmp"); t.writeText(Json.texto(l.map { mapOf("x" to it.x, "e" to it.envia, "c" to it.con, "k" to it.tipo, "i" to it.items.map { i -> i.mapa() }, "l" to it.lugares, "t" to it.cuando, "s" to it.estado.name, "p" to it.id, "o" to it.origen) })); t.renameTo(f(c)); Unit } catch (_: Exception) {}
     }
 }

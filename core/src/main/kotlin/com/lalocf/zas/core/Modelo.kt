@@ -65,7 +65,8 @@ class Traspaso(val x: String, val envia: Boolean, @Volatile var con: Persona, va
     @Volatile var pausaMia = false; internal set
     @Volatile var pausaOtro = false; internal set
     val pausado get() = estado == Estado.PASANDO && (pausaMia || pausaOtro)
-    val sabePausar get() = estado == Estado.PASANDO && (canal?.version ?: 0) >= 2
+    @Volatile var encargo = false; internal set
+    val sabePausar get() = estado == Estado.PASANDO && (encargo || (canal?.version ?: 0) >= 2)
     private var marcaT = 0L; private var marcaN = 0L
     val fraccion get() = if (estado == Estado.LISTO) 1f else if (total == 0L) 0f else (hecho.toDouble() / total).toFloat().coerceIn(0f, 1f)
     val faltan get() = if (velocidad > 0) (total - hecho) / velocidad else -1

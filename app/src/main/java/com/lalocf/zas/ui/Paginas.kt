@@ -30,6 +30,8 @@ import com.lalocf.zas.core.*
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Titulo("Historial") { if (Zas.historial.isNotEmpty()) IconButton({ borrar = true }) { Icon(Icons.Rounded.DeleteSweep, "Borrar el historial") } } }
         if (Zas.historial.isNotEmpty()) item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("Todo", "Recibido", "Enviado").forEachIndexed { i, t -> FilterChip(filtro == i, { filtro = i }, { Text(t) }, shape = RoundedCornerShape(50)) } } }
+        if (Zas.enlaces.isNotEmpty() && filtro != 1) item { Tarjeta { Text("Enlaces activos", Modifier.padding(start = 20.dp, top = 16.dp), style = MaterialTheme.typography.titleMedium)
+            Zas.enlaces.forEachIndexed { i, e -> if (i > 0) Raya(); val h = (e.caduca - System.currentTimeMillis()) / 3_600_000; Renglon(Icons.Rounded.Link, e.nombre, if (h < 1) "Vence en menos de 1 hora" else if (h < 48) "Vence en $h horas" else "Vence en ${h / 24} días") { Zas.enlaceListo = e } } } }
         if (l.isEmpty()) item { Column(Modifier.fillMaxWidth().padding(top = 80.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) { Text("Todavía no hay nada", style = MaterialTheme.typography.titleMedium); Text("Lo que mandes y recibas queda anotado aquí.", color = cs.onSurfaceVariant); TextButton(volver) { Text("Mandar algo") } } }
         items(l, { it.x + it.envia }) { r -> val k = r.x + r.envia; val ab = abierto == k
             Tarjeta(Modifier.animateItem().animateContentSize()) {
@@ -42,14 +44,15 @@ import com.lalocf.zas.core.*
                 }
                 if (ab) { Raya(); for ((n, i) in r.items.withIndex().take(60)) Row(Modifier.fillMaxWidth().clickable(!r.envia || i.enOferta) { Acciones.abrir(c, i, r.lugares[n]) }.padding(horizontal = 20.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { Icon(iconoClase(i.c), null, Modifier.size(20.dp), tint = cs.primary); Text(i.v?.takeIf { i.c != "wifi" } ?: i.n, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis); if (i.s > 0) Text(peso(i.s), color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
                     if (r.items.size > 60) Text("y ${r.items.size - 60} más", Modifier.padding(horizontal = 20.dp, vertical = 6.dp), color = cs.onSurfaceVariant)
-                    Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) { if (r.listo && (r.lugares.isNotEmpty() || r.items.any { it.v != null })) TextButton({ Acciones.compartir(c, r) }) { Text("Compartir con otra app") }; TextButton({ Zas.historial.remove(r); Zas.guardarHistorial() }) { Text("Quitar de la lista") } } }
+                    r.lugares.entries.firstOrNull { Mods.comprimido(r.items[it.key].n) && Zas.mods[it.value] == true }?.let { (k, l) -> TextButton({ Acciones.aFunkVault(c, r.items[k], l) }, Modifier.padding(start = 10.dp)) { Text("Abrir en FunkVault") } }
+                    FlowRow(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) { if (r.envia && (r.id.length == 16 || r.id == "nimbo") && r.origen.isNotEmpty()) TextButton({ Zas.reenviar(r); volver() }) { Text("Mandar otra vez") };  if (r.listo && (r.lugares.isNotEmpty() || r.items.any { it.v != null })) TextButton({ Acciones.compartir(c, r) }) { Text("Compartir con otra app") }; TextButton({ Zas.historial.remove(r); Zas.guardarHistorial() }) { Text("Quitar de la lista") } } }
             } }
         item { Spacer(Modifier.height(16.dp)) }
     } }
 }
 
 @Composable fun PaginaAjustes() {
-    val c = LocalContext.current; val a = Zas.ajustes; val cs = MaterialTheme.colorScheme; var nombre by remember { mutableStateOf<String?>(null) }
+    val c = LocalContext.current; val a = Zas.ajustes; val cs = MaterialTheme.colorScheme; var nombre by remember { mutableStateOf<String?>(null) }; var nube by remember { mutableStateOf(false) }; if (nube) HojaAbierta(Hoja.Nube) { nube = false }
     nombre?.let { n -> AlertDialog({ nombre = null }, { TextButton({ a.nombre = n; Zas.refrescar(); nombre = null }) { Text("Guardar") } }, dismissButton = { TextButton({ nombre = null }) { Text("Cancelar") } }, title = { Text("Así te van a ver") }, text = { OutlinedTextField(n, { nombre = it.take(40) }, singleLine = true, shape = RoundedCornerShape(18.dp)) }) }
     @Composable fun grupo(t: String) = Text(t, Modifier.padding(start = 8.dp, top = 12.dp), style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { Column(Modifier.widthIn(max = 720.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -65,10 +68,13 @@ import com.lalocf.zas.core.*
         Tarjeta {
             Column(Modifier.padding(20.dp)) { Text("Tema", style = MaterialTheme.typography.bodyLarge); Spacer(Modifier.height(10.dp)); SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) { listOf("Automático", "Claro", "Oscuro").forEachIndexed { i, t -> SegmentedButton(a.tema == i, { a.tema = i }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(t, maxLines = 1) } } } }
             if (android.os.Build.VERSION.SDK_INT >= 31) { Raya(); Interruptor("Colores de mi fondo de pantalla", null, a.coloresSistema) { a.coloresSistema = it } }; Raya()
-            Interruptor("Vibrar al mandar", null, a.vibrar) { a.vibrar = it }
+            Interruptor("Vibrar al mandar", null, a.vibrar) { a.vibrar = it }; Raya()
+            Interruptor("Sonidos de Zas", "Al mandar y al recibir. Se callan si el teléfono está en silencio.", a.sonidos) { a.sonidos = it; if (it) Sonidos.envio() }
         }
         if (a.confianza.isNotEmpty()) { grupo("De confianza"); Tarjeta { a.confianza.entries.forEachIndexed { i, (id, n) -> if (i > 0) Raya(); Renglon(Icons.Rounded.VerifiedUser, n, "Se acepta solo lo que mande", sabor(id), { TextButton({ a.confiar(id, n, false) }) { Text("Quitar") } }) } } }
         if (a.bloqueados.isNotEmpty()) { grupo("Bloqueados"); Tarjeta { a.bloqueados.entries.forEachIndexed { i, (id, n) -> if (i > 0) Raya(); Renglon(Icons.Rounded.Block, n, null, cs.onSurfaceVariant, { TextButton({ a.bloquear(id, n, false) }) { Text("Permitir") } }) } } }
+        grupo("Nimbo")
+        Tarjeta { val n = Zas.nimbo; if (n == null) Renglon(Icons.Rounded.Cloud, "Conectar con Nimbo", "Para guardar en tu nube igual que se lo mandas a alguien") { nube = true } else Renglon(Icons.Rounded.Cloud, n.nombre, if ("nimbo" in Zas.equipos) "Conectada" else "Aparece cuando estén en el mismo Wi-Fi", fin = { TextButton({ Zas.ponerNimbo(null) }) { Text("Quitar") } }) }
         grupo("Acerca de")
         Tarjeta { Renglon(Icons.Rounded.Lock, "Cifrado de punta a punta", "Nada pasa por internet. En “Sin app” el navegador no puede cifrar: úsalo en un Wi-Fi de confianza."); Raya()
             Renglon(Icons.Rounded.Code, "Zas ${BuildConfig.VERSION_NAME}, de LaloCF", "Ver el código") { try { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/LaloCF2/Share"))) } catch (_: Exception) {} } }

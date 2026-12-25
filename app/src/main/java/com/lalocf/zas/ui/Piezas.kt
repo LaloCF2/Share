@@ -44,6 +44,7 @@ class Sabor(val claro: Color, val oscuro: Color)
 private val sabores = listOf(Sabor(Color(0xFFD3224C), Color(0xFFFF5C7C)), Sabor(Color(0xFFE08A00), Color(0xFFFFB938)), Sabor(Color(0xFF4F9A14), Color(0xFF93D859)), Sabor(Color(0xFF0D7FC4), Color(0xFF5DB8F5)), Sabor(Color(0xFF7447D1), Color(0xFFAE8BFF)), Sabor(Color(0xFF00897B), Color(0xFF4FD1C1)))
 private fun semilla(id: String) = id.take(6).toIntOrNull(16) ?: id.hashCode().absoluteValue
 @Composable fun sabor(id: String) = sabores[semilla(id) % sabores.size].let { if (esOscuro()) it.oscuro else it.claro }
+fun saborFijo(id: String): Int = sabores[semilla(id) % sabores.size].claro.toArgb()
 fun petalos(id: String) = intArrayOf(8, 5, 6, 10, 4, 7)[(semilla(id) / 7) % 6]
 
 @Composable fun esOscuro() = when (Zas.ajustes.tema) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
@@ -74,7 +75,7 @@ class Flor(private val n: Int, private val hondo: Float = 0.075f) : Shape {
     }
 }
 
-fun iconoTipo(t: String): ImageVector = when (t) { "iphone" -> Icons.Rounded.PhoneIphone; "ipad", "tablet" -> Icons.Rounded.TabletAndroid; "pc", "mac" -> Icons.Rounded.Computer; "web" -> Icons.Rounded.Language; else -> Icons.Rounded.PhoneAndroid }
+fun iconoTipo(t: String): ImageVector = when (t) { "iphone" -> Icons.Rounded.PhoneIphone; "ipad", "tablet" -> Icons.Rounded.TabletAndroid; "pc", "mac" -> Icons.Rounded.Computer; "web" -> Icons.Rounded.Language; "nube" -> Icons.Rounded.Cloud; "enlace" -> Icons.Rounded.Link; else -> Icons.Rounded.PhoneAndroid }
 fun iconoClase(c: String): ImageVector = when (c) { "foto" -> Icons.Rounded.Image; "video" -> Icons.Rounded.Movie; "app" -> Icons.Rounded.Android; "contacto" -> Icons.Rounded.Person; "texto" -> Icons.Rounded.Notes; "enlace" -> Icons.Rounded.Link; "lugar" -> Icons.Rounded.Place; "wifi" -> Icons.Rounded.Wifi; else -> Icons.Rounded.Description }
 
 /**
@@ -102,6 +103,20 @@ fun iconoClase(c: String): ImageVector = when (c) { "foto" -> Icons.Rounded.Imag
     }, contentAlignment = Alignment.Center) {
         val sobre = if (lleno < 0 && !espera || nivel > .55f) (if (esOscuro()) Color(0xFF121216) else Color.White) else col
         Icon(if (listo) Icons.Rounded.Check else iconoTipo(tipo), null, Modifier.fillMaxSize(.4f), tint = sobre)
+    }
+}
+
+/** Capa de arriba: las cosas que van volando de un lado a otro. */
+@Composable fun CapaVuelos() {
+    val c = LocalContext.current; val d = androidx.compose.ui.platform.LocalDensity.current; val lado = 64.dp
+    for (v in Vuelos.lista.toList()) key(v) {
+        val p = remember { Animatable(0f) }
+        LaunchedEffect(Unit) { kotlinx.coroutines.delay(v.orden * 70L); p.animateTo(1f, tween(560, easing = CubicBezierEasing(.45f, 0f, .2f, 1f))); Vuelos.lista.remove(v) }
+        val m = with(d) { lado.toPx() / 2 }; val alto = with(d) { 90.dp.toPx() }
+        Mini(v, v.clase, Modifier.size(lado).graphicsLayer {
+            val t = p.value; translationX = v.de.x + (v.a.x - v.de.x) * t - m; translationY = v.de.y + (v.a.y - v.de.y) * t - alto * sin(PI.toFloat() * t) - m
+            val e = 1f - .62f * t; scaleX = e; scaleY = e; rotationZ = (if (v.orden % 2 == 0) 14f else -14f) * sin(PI.toFloat() * t); alpha = if (t == 0f) 0f else if (t > .85f) (1f - t) / .15f else 1f
+        }.clip(RoundedCornerShape(18.dp))) { v.f?.let { Miniaturas.de(c, it) } ?: Miniaturas.deTexto(v.mini) }
     }
 }
 

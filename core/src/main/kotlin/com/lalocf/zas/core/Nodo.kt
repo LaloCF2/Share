@@ -199,7 +199,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
 
     /** Algo que se manda a un lugar que no es otro Zas (Nimbo, un enlace) pero se ve igual que un envío. */
     fun encargo(a: Persona, items: List<Item>, mini: String?, trabajo: (Traspaso) -> Unit): Traspaso {
-        val t = Traspaso(codigo(8), true, a, items, mini); oyente.traspaso(t)
+        val t = Traspaso(codigo(8), true, a, items, mini); t.encargo = true; oyente.traspaso(t)
         hilos.execute { try { t.estado = Estado.PASANDO; t.inicio = System.currentTimeMillis(); oyente.traspaso(t); trabajo(t); if (t.cancelado) throw Alto(false); t.hecho = t.total; t.estado = Estado.LISTO; t.fin = System.currentTimeMillis(); oyente.traspaso(t) }
             catch (e: Exception) { terminar(t, if (t.cancelado) Alto(false) else e as? Avisado ?: Avisado("No se pudo mandar a ${t.con.nombre}. Revisa tu conexión", e)) } }
         return t
