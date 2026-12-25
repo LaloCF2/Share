@@ -21,6 +21,7 @@ for _ in range(100):
     if sh('adb -s emulator-5556 shell getprop sys.boot_completed') == '1': break
     time.sleep(4)
 try:
+    for s in S: sh(f'adb -s {s} shell settings put global hide_error_dialogs 1')
     time.sleep(25); D = []
     for i, s in enumerate(S):
         print(s, sh(f'adb -s {s} install -g -r app/build/outputs/apk/release/app-release.apk')); sh(f'adb -s {s} shell cmd bluetooth_manager enable'); sh(f"adb -s {s} shell settings put global device_name {'Uno Dos'.split()[i]}")

@@ -15,7 +15,7 @@ def foto(t):
     except Exception as e: print('captura', e)
 def md5(p): return hashlib.md5(open(p, 'rb').read()).hexdigest()
 
-sh('adb install -g -r app/build/outputs/apk/release/app-release.apk'); os.makedirs('/tmp/envia', exist_ok=True); os.makedirs('/tmp/recibe', exist_ok=True)
+adb('settings put global hide_error_dialogs 1'); sh('adb install -g -r app/build/outputs/apk/release/app-release.apk'); os.makedirs('/tmp/envia', exist_ok=True); os.makedirs('/tmp/recibe', exist_ok=True)
 from PIL import Image
 im = Image.effect_mandelbrot((1200, 900), (-2.2, -1.2, 1.0, 1.2), 60).convert('L'); Image.merge('RGB', (im.point(lambda v: min(255, v * 2)), im, im.point(lambda v: 255 - v))).save('/tmp/envia/foto.png')
 open('/tmp/envia/grande.bin', 'wb').write(os.urandom(80_000_000)); open('/tmp/envia/otro.bin', 'wb').write(os.urandom(3_000_000))
