@@ -76,7 +76,7 @@ object Zas {
     private fun tipoPropio() = if (ctx.resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "android"
     fun nombreDeFabrica(): String = (try { Settings.Global.getString(ctx.contentResolver, Settings.Global.DEVICE_NAME) } catch (_: Exception) { null })?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
-    fun decir(t: String) = principal.post { aviso = t }
+    fun decir(t: String) { principal.post { aviso = t } }
 
     // ------------------------------------------------------------ encender
 
@@ -229,7 +229,7 @@ object Zas {
     // El Wi-Fi y el procesador se quedan despiertos solo mientras algo pasa
     private val cpu by lazy { ctx.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "zas:traspaso").apply { setReferenceCounted(false) } }
     private val wifi by lazy { @Suppress("DEPRECATION") ctx.getSystemService(WifiManager::class.java).createWifiLock(if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "zas:wifi").apply { setReferenceCounted(false) } }
-    private fun candados(si: Boolean) = try { if (si) { cpu.acquire(3_600_000); wifi.acquire() } else { if (cpu.isHeld) cpu.release(); if (wifi.isHeld) wifi.release() } } catch (_: Exception) {}
+    private fun candados(si: Boolean) { try { if (si) { cpu.acquire(3_600_000); wifi.acquire() } else { if (cpu.isHeld) cpu.release(); if (wifi.isHeld) wifi.release() } } catch (_: Exception) {} }
 
     fun abrirWeb() { nodo.web.abrir(); nodo.web.ofrece = bandeja.toList(); web = true; Servicio.encender(ctx) }
     fun cerrarWeb() { nodo.web.cerrar(); web = false; if (redPropia != null) { redPropia = null; Puente.soltarLuego(ctx, 0) }; refrescar() }
