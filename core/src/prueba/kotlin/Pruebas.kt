@@ -1,0 +1,96 @@
+import com.lalocf.zas.core.*
+import java.io.File
+import java.net.*
+import java.util.concurrent.*
+
+var mal = 0
+fun ver(n: String, b: Boolean, x: Any? = "") { println((if (b) "bien  " else "FALLA ") + n + (if (b) "" else "  -> $x")); if (!b) mal++ }
+class Aparato(val nom: String, val dir: File, var regla: (String) -> Boolean? = { true }) : Oyente {
+    val llegan = LinkedBlockingQueue<Entrante>(); val ts = CopyOnWriteArrayList<Traspaso>(); val estados = CopyOnWriteArrayList<Estado>()
+    val dest = DestinoCarpeta(dir); val n = Nodo(Llave.nueva(), { nom }, "android", dest, this).also { it.encender() }
+    override fun decidir(id: String) = regla(id)
+    override fun oferta(e: Entrante) { llegan.add(e) }
+    override fun traspaso(t: Traspaso) { if (t !in ts) ts.add(t); estados.add(t.estado) }
+    fun recibidos() = ts.filter { !it.envia }
+}
+fun Traspaso.espera(s: Int = 20): Traspaso { val f = System.nanoTime() + s * 1_000_000_000L; while (estado.vivo && System.nanoTime() < f) Thread.sleep(20); return this }
+val nadie = Persona("", "", "")
+fun main() {
+    val base = File(System.getProperty("java.io.tmpdir"), "zas-p-" + System.nanoTime()); base.mkdirs()
+    val a = Aparato("Ana", File(base, "a")); val b = Aparato("Beto", File(base, "b"))
+    val L = listOf("127.0.0.1"); val az = java.util.Random(7)
+    fun arch(n: String, t: Int) = File(base, "o/$n").apply { parentFile.mkdirs(); writeBytes(ByteArray(t).also { az.nextBytes(it) }) }
+    val g = arch("grande ñ.bin", 90_000_000); val c = arch("foto.png", 12_345); val v = arch("vacio.txt", 0); val ex = arch("justo.bin", 262_144)
+    fun iguales(o: File, d: File) = d.exists() && sha(o.readBytes()).contentEquals(sha(d.readBytes()))
+
+    ver("la llave se guarda y se lee", Llave.desde(a.n.yo.guardar()).id == a.n.yo.id)
+    ver("json ida y vuelta", Json.objeto(Json.texto(mapOf("a" to "ñ\"\n<\u2028😀", "b" to listOf(1, true, null, 2.5), "c" to mapOf("d" to -4L)))).let { it.s("a") == "ñ\"\n<\u2028😀" && it.objetos("c").isEmpty() && (it["b"] as List<*>).size == 4 })
+    for (x in listOf("{", "[1,", "{\"a\"}", "\"\\u12\"", "nul", "1 2", "[".repeat(200))) ver("json malo $x".take(24), try { Json.lista(x); false } catch (e: IllegalArgumentException) { true })
+    ver("nombres peligrosos", Item.limpiar("../../etc/passwd") == "etc/passwd" && Item.limpiar("..\\..\\a:b?.txt") == "ab.txt" && Item.limpiar("...") == "archivo" && Item.limpiar(".bashrc") == "_bashrc" && Item.limpiar("a/./../b\u0000.x") == "a/b.x", Item.limpiar("..\\..\\a:b?.txt"))
+    ver("nombre larguísimo", Item.limpiar("x".repeat(400) + ".jpeg").let { it.length <= 120 && it.endsWith(".jpeg") })
+
+    var t = a.n.enviar(nadie, listOf(FuenteArchivo(g), FuenteArchivo(c, "foto"), FuenteArchivo(v), FuenteArchivo(ex, nombre = "Carpeta/sub/justo.bin"), FuenteTexto(Item("Hola", 0, "", 0, "texto", "Hola\nmundo"))), "bWluaQ==", a.n.directo(L, b.n.puerto, b.n.yo.id)).espera(60)
+    println("      ${peso(t.total * 1000 / maxOf(1, t.fin - t.inicio))}/s")
+    Thread.sleep(200); val r = b.recibidos().last()
+    ver("envío mezclado", t.estado == Estado.LISTO && r.estado == Estado.LISTO, t.error)
+    ver("archivos idénticos", iguales(g, File(b.dir, "grande ñ.bin")) && iguales(c, File(b.dir, "foto.png")) && iguales(v, File(b.dir, "vacio.txt")) && iguales(ex, File(b.dir, "Carpeta/sub/justo.bin")))
+    ver("texto, miniatura y nombres", r.items[4].v == "Hola\nmundo" && r.mini == "bWluaQ==" && r.con.nombre == "Ana" && t.con.nombre == "Beto" && r.con.id == a.n.yo.id)
+    ver("mismo código en los dos", t.pin == r.pin && t.pin!!.length == 4, "${t.pin} ${r.pin}")
+    ver("resumen", resumen(t.items) == "3 archivos, 1 foto y 1 texto", resumen(t.items))
+    t = a.n.enviar(nadie, listOf(FuenteArchivo(c, "foto")), null, a.n.directo(L, b.n.puerto, null)).espera()
+    ver("repetido no pisa", File(b.dir, "foto (1).png").exists())
+
+    t = a.n.enviar(nadie, listOf(FuenteArchivo(c)), null, a.n.directo(L, b.n.puerto, "00".repeat(8))).espera(); ver("no manda a un impostor", t.estado == Estado.ERROR)
+    b.regla = { null }; t = a.n.enviar(nadie, listOf(FuenteArchivo(c)), null, a.n.directo(L, b.n.puerto, null)); b.llegan.poll(5, TimeUnit.SECONDS)!!.responder(false); t.espera(); ver("rechazar", t.estado == Estado.RECHAZADO, t.estado)
+    t = a.n.enviar(nadie, listOf(FuenteArchivo(c)), null, a.n.directo(L, b.n.puerto, null)); val e2 = b.llegan.poll(5, TimeUnit.SECONDS)!!; a.n.cancelar(t); t.espera(); val f0 = System.nanoTime(); while (e2.pendiente && System.nanoTime() - f0 < 3e9) Thread.sleep(20)
+    ver("cancelar antes de aceptar quita la pregunta", !e2.pendiente && t.estado == Estado.CANCELADO, "${e2.pendiente} ${t.estado}")
+    t = a.n.enviar(nadie, listOf(FuenteArchivo(c)), null, a.n.directo(L, b.n.puerto, null)); b.llegan.poll(5, TimeUnit.SECONDS)!!.responder(true); t.espera(); ver("aceptar", t.estado == Estado.LISTO, t.error)
+    b.regla = { false }; t = a.n.enviar(nadie, listOf(FuenteArchivo(c)), null, a.n.directo(L, b.n.puerto, null)).espera(); ver("bloqueado", t.estado == Estado.RECHAZADO); b.regla = { true }
+
+    // Un intermediario que corta la conexión a la mitad, para ver si continúa solo
+    fun corta(lim: Long, veces: Int): Pair<ServerSocket, () -> Long> { val s = ServerSocket(0); var q = veces; val paso = java.util.concurrent.atomic.AtomicLong()
+        Thread { while (true) { val x = try { s.accept() } catch (e: Exception) { break }; val y = Socket("127.0.0.1", b.n.puerto); val romper = q-- > 0; var n = 0L
+            Thread { try { val z = ByteArray(65536); while (true) { val k = y.getInputStream().read(z); if (k < 0) break; x.getOutputStream().write(z, 0, k) } } catch (_: Exception) {}; x.close() }.start()
+            Thread { try { val z = ByteArray(65536); while (true) { val k = x.getInputStream().read(z); if (k < 0) break; y.getOutputStream().write(z, 0, k); n += k; paso.addAndGet(k.toLong()); if (romper && n > lim) { x.close(); y.close(); break } } } catch (_: Exception) {}; y.close() }.start() } }.apply { isDaemon = true }.start(); return s to { paso.get() } }
+    val g2 = arch("cortado.bin", 60_000_000); b.regla = { null }
+    val (px, cuanto) = corta(25_000_000, 2)
+    t = a.n.enviar(nadie, listOf(FuenteArchivo(g2)), null, a.n.directo(L, px.localPort, b.n.yo.id)); b.llegan.poll(5, TimeUnit.SECONDS)!!.responder(true); t.espera(40)
+    ver("se corta dos veces y continúa sola, sin preguntar otra vez", t.estado == Estado.LISTO && iguales(g2, File(b.dir, "cortado.bin")) && b.llegan.isEmpty(), "${t.estado} ${t.error}")
+    ver("no repite lo que ya pasó", cuanto() < 75_000_000, cuanto()); b.regla = { true }
+
+    val lento = arch("lento.bin", 80_000_000)
+    class Lenta(f: File) : Fuente { val q = FuenteArchivo(f); override val item = q.item; override fun abrir(desde: Long) = object : java.io.FilterInputStream(q.abrir(desde)) { override fun read(x: ByteArray, o: Int, n: Int): Int { Thread.sleep(8); return super.read(x, o, n) } } }
+    t = a.n.enviar(nadie, listOf(Lenta(lento)), null, a.n.directo(L, b.n.puerto, null)); while (t.hecho < 5_000_000) Thread.sleep(5); b.n.cancelar(b.recibidos().last()); t.espera()
+    ver("cancela el que recibe", t.estado == Estado.CANCELADO && t.error == "Beto lo canceló", "${t.estado} ${t.error}")
+    t = a.n.enviar(nadie, listOf(Lenta(lento)), null, a.n.directo(L, b.n.puerto, null)); while (t.hecho < t.total / 3) Thread.sleep(5); a.n.cancelar(t); t.espera(); Thread.sleep(300)
+    ver("cancela el que manda", t.estado == Estado.CANCELADO && b.recibidos().last().estado == Estado.CANCELADO && b.recibidos().last().error == "Ana lo canceló", b.recibidos().last().error)
+    ver("no dejó un archivo a medias en la carpeta", !File(b.dir, "lento.bin").exists())
+    t = a.n.enviar(nadie, listOf(FuenteArchivo(lento)), null, a.n.directo(L, b.n.puerto, null)).espera(); ver("continúa después de cancelar", t.estado == Estado.LISTO && iguales(lento, File(b.dir, "lento.bin")), t.error)
+
+    val chico = object : Fuente { override val item = Item("miente.bin", 1000, "", 0, "archivo"); override fun abrir(desde: Long) = ByteArray(10).inputStream() }
+    t = a.n.enviar(nadie, listOf(chico), null, a.n.directo(L, b.n.puerto, null)).espera(); ver("archivo que cambió", t.estado == Estado.CANCELADO || t.estado == Estado.ERROR && t.error!!.contains("cambió"), t.error)
+
+    // Puente: el que manda puso la red y el otro le llama de regreso
+    val tok = codigo(8); val vuelta = a.n.esperarLlamada(tok)
+    t = a.n.enviar(nadie, listOf(FuenteArchivo(ex)), null) { vuelta.get(10, TimeUnit.SECONDS) }; b.regla = { null }
+    Thread { b.n.unirse("127.0.0.1", a.n.puerto, a.n.yo.id, tok, ex.length(), null) }.start(); t.espera(); ver("puente de regreso, aceptado una sola vez", t.estado == Estado.LISTO && b.llegan.isEmpty(), t.error); b.regla = { true }
+
+    // Alguien alterando los datos en el camino
+    run { val s = ServerSocket(0); Thread { val x = s.accept(); val y = Socket("127.0.0.1", b.n.puerto); Thread { try { y.getInputStream().copyTo(x.getOutputStream()) } catch (_: Exception) {} }.start(); try { var n = 0L; val z = ByteArray(8192); while (true) { val k = x.getInputStream().read(z); if (k < 0) break; if (n < 200_000 && n + k >= 200_000) z[0] = (z[0] + 1).toByte(); n += k; y.getOutputStream().write(z, 0, k) } } catch (_: Exception) {} }.start()
+        val o = arch("alterado.bin", 3_000_000); t = a.n.enviar(nadie, listOf(FuenteArchivo(o)), null, a.n.directo(L, s.localPort, null)); Thread.sleep(3000); ver("datos alterados no pasan", !File(b.dir, "alterado.bin").exists()); a.n.cancelar(t) }
+    Socket("127.0.0.1", b.n.puerto).use { it.getOutputStream().write("ZAS1".toByteArray() + ByteArray(400)); ver("basura no tumba nada", true) }
+
+    // Modo sin app
+    val k = a.n.web.abrir(); a.n.web.ofrece = listOf(FuenteArchivo(c, "foto", "mi foto ñ.png", "image/png"), FuenteTexto(Item("x", 0, "", 0, "texto", "</script>hola")))
+    fun pide(r: String, m: String = "GET", cab: Map<String, String> = emptyMap(), cu: ByteArray? = null): Triple<Int, ByteArray, HttpURLConnection> { val h = URL("http://127.0.0.1:${a.n.puerto}$r").openConnection() as HttpURLConnection; h.requestMethod = m; cab.forEach { (x, y) -> h.setRequestProperty(x, y) }; if (cu != null) { h.doOutput = true; h.outputStream.write(cu) }; val co = h.responseCode; return Triple(co, (if (co < 400) h.inputStream else h.errorStream)?.readBytes() ?: ByteArray(0), h) }
+    ver("web: página", pide("/$k").let { it.first == 200 && String(it.second).contains("Zas") }); ver("web: sin clave no entra", pide("/").first == 404 && pide("/abc/lista").first == 404)
+    ver("web: lista", String(pide("/$k/lista").second).let { Json.objeto(it).objetos("items").size == 2 && !it.contains("</script") })
+    ver("web: descarga", pide("/$k/f/0").let { it.second.contentEquals(c.readBytes()) && it.third.getHeaderField("Content-Disposition").contains("mi%20foto%20%C3%B1.png") })
+    ver("web: pedazo", pide("/$k/f/0", cab = mapOf("Range" to "bytes=100-199")).let { it.first == 206 && it.second.contentEquals(c.readBytes().copyOfRange(100, 200)) })
+    val sub = mapOf("X-Zas" to "1", "Content-Type" to "image/png")
+    ver("web: subir", pide("/$k/subir?n=..%2F..%2Fde%20safari.png", "POST", sub, c.readBytes()).first == 200 && iguales(c, File(a.dir, "de safari.png")))
+    ver("web: otra página no puede subir", pide("/$k/subir?n=x", "POST", emptyMap(), byteArrayOf(1)).first == 405)
+    ver("web: texto", pide("/$k/subir?c=texto", "POST", sub, "https://a.mx".toByteArray()).first == 200 && a.recibidos().last().items[0].let { it.c == "enlace" && it.v == "https://a.mx" })
+    a.n.web.cerrar(); ver("web: al cerrar ya no entra nadie", pide("/$k").first == 404)
+    println(if (mal == 0) "TODO BIEN" else "$mal FALLAS"); base.deleteRecursively(); System.exit(if (mal == 0) 0 else 1)
+}

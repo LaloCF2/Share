@@ -1,0 +1,281 @@
+package com.lalocf.zas
+
+import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.net.wifi.WifiManager
+import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.lalocf.zas.core.*
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.Executors
+
+class App : Application() { override fun onCreate() { super.onCreate(); Zas.preparar(this) } }
+
+/** Un aparato cercano. La clave es el principio de su id, que es lo único que cabe en el anuncio de Bluetooth. */
+data class Equipo(
+    val id: String, val nombre: String, val tipo: String, val ips: List<String> = emptyList(), val puerto: Int = 0,
+    val ble: android.bluetooth.BluetoothDevice? = null, val porRed: Boolean = false, val porQr: Boolean = false, val visto: Long = 0,
+) { val clave get() = id.take(12) }
+
+/** Lo que llega por Bluetooth antes de tener red: "X quiere mandarte esto, ¿nos conectamos?" */
+class Pedido(val id: String, val nombre: String, val que: String, val bytes: Long, val responder: (Boolean) -> Unit)
+
+enum class Ven(val titulo: String, val detalle: String) {
+    TODOS("Todos", "Cualquiera cerca puede ofrecerte algo. Tú decides si lo aceptas."),
+    DIEZ("Todos por 10 minutos", "Después solo te ofrecen cosas tus aparatos de confianza."),
+    CONFIANZA("Solo de confianza", "Lo que manden los demás se rechaza solo."),
+    NADIE("Nadie", "No apareces en ningún aparato. Tú sí puedes mandar."),
+}
+
+object Zas {
+    lateinit var ctx: Context; private set
+    lateinit var ajustes: Ajustes; private set
+    lateinit var nodo: Nodo; private set
+    lateinit var guardado: Guardado; private set
+    val principal = Handler(Looper.getMainLooper())
+    val fondo = Executors.newCachedThreadPool()
+
+    val equipos = mutableStateMapOf<String, Equipo>()
+    val traspasos = mutableStateListOf<Traspaso>()
+    val bandeja = mutableStateListOf<Fuente>()
+    val historial = mutableStateListOf<Registro>()
+    var entrante by mutableStateOf<Entrante?>(null)
+    var pedido by mutableStateOf<Pedido?>(null)
+    /** Cambia varias veces por segundo mientras algo se mueve: así las pantallas saben cuándo redibujar. */
+    var pulso by mutableIntStateOf(0)
+    var aviso by mutableStateOf<String?>(null)
+    var web by mutableStateOf(false)
+    var redPropia by mutableStateOf<Puente.Red?>(null)
+    var misIps by mutableStateOf<List<String>>(emptyList())
+    var aLaVista = false; private set
+    private var encendido = false
+
+    private lateinit var radio: Radio
+    private lateinit var vecinos: Vecinos
+
+    fun preparar(c: Context) {
+        ctx = c.applicationContext; ajustes = Ajustes(ctx); guardado = Guardado(ctx)
+        nodo = Nodo(ajustes.llave, { ajustes.nombre }, tipoPropio(), guardado, oyente)
+        historial.addAll(Registro.leer(ctx)); radio = Radio(ctx); vecinos = Vecinos(ctx); Avisos.canales(ctx)
+        fondo.execute { File(ctx.cacheDir, "envio").listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 86_400_000) it.deleteRecursively() } }
+    }
+
+    private fun tipoPropio() = if (ctx.resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "android"
+    fun nombreDeFabrica(): String = (try { Settings.Global.getString(ctx.contentResolver, Settings.Global.DEVICE_NAME) } catch (_: Exception) { null })?.takeIf { it.isNotBlank() } ?: Build.MODEL
+
+    fun decir(t: String) = principal.post { aviso = t }
+
+    // ------------------------------------------------------------ encender
+
+    @Synchronized fun encender() {
+        if (encendido) { refrescar(); return }
+        encendido = true
+        fondo.execute { try { nodo.encender() } catch (e: IOException) { decir("No se pudo abrir la entrada: ${e.message}") }; principal.post { refrescar() } }
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        cm.registerNetworkCallback(android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).addTransportType(android.net.NetworkCapabilities.TRANSPORT_ETHERNET).build(), object : ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(n: Network, l: LinkProperties) { principal.removeCallbacks(cambioRed); principal.postDelayed(cambioRed, 600) }
+            override fun onLost(n: Network) { principal.removeCallbacks(cambioRed); principal.postDelayed(cambioRed, 600) }
+        })
+        principal.post(limpieza)
+    }
+    private val cambioRed = Runnable { misIps = direcciones(); equipos.entries.filter { it.value.porRed && it.value.ble == null }.forEach { equipos.remove(it.key) }; vecinos.reiniciar(); radio.cambioFicha() }
+
+    /** Se llama al abrir la app, al dar permisos y al cambiar la visibilidad. */
+    fun refrescar() {
+        misIps = direcciones(); if (nodo.puerto == 0) return
+        val visible = ajustes.ven != Ven.NADIE
+        vecinos.poner(anunciar = visible, buscar = aLaVista); radio.poner(anunciar = visible, buscar = aLaVista)
+        if (visible && ajustes.siempre) Servicio.encender(ctx) else if (!haySesion()) Servicio.apagar(ctx)
+        Mosaico.refrescar(ctx)
+    }
+    fun enPantalla(si: Boolean) { aLaVista = si; if (encendido) refrescar() }
+
+    private val limpieza = object : Runnable {
+        override fun run() {
+            val t = System.currentTimeMillis()
+            for ((k, e) in equipos.toMap()) if (!e.porQr && !e.porRed && t - e.visto > 25_000) equipos.remove(k)
+            ajustes.revisarDiez { refrescar() }
+            principal.postDelayed(this, 5000)
+        }
+    }
+
+    fun direcciones(): List<String> = try {
+        java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback && !it.isPointToPoint && !it.name.startsWith("rmnet") && !it.name.startsWith("tun") && !it.name.startsWith("dummy") && !it.name.startsWith("ccmni") }
+            .sortedBy { if (it.name.startsWith("wlan")) 0 else 1 }.flatMap { i -> i.inetAddresses.toList().filterIsInstance<java.net.Inet4Address>().filter { !it.isLinkLocalAddress }.map { it.hostAddress!! } }
+    } catch (_: Exception) { emptyList() }
+
+    fun ficha() = Json.texto(mapOf("i" to nodo.yo.id, "n" to ajustes.nombre.take(40), "k" to tipoPropio(), "p" to nodo.puerto, "a" to direcciones().take(3)))
+    val tipo get() = tipoPropio()
+
+    /** Suma lo que se sabe de un aparato por cada camino. */
+    fun vi(e: Equipo) = principal.post {
+        if (e.id.take(12) == nodo.yo.id.take(12) || e.id in ajustes.bloqueados) return@post
+        val v = equipos[e.clave]
+        equipos[e.clave] = if (v == null) e.copy(visto = System.currentTimeMillis()) else v.copy(
+            id = if (e.id.length > v.id.length) e.id else v.id, nombre = e.nombre.ifEmpty { v.nombre }, tipo = e.tipo.ifEmpty { v.tipo },
+            ips = (e.ips + v.ips).distinct().take(6), puerto = if (e.puerto > 0) e.puerto else v.puerto, ble = e.ble ?: v.ble,
+            porRed = e.porRed || v.porRed, porQr = e.porQr || v.porQr, visto = System.currentTimeMillis())
+    }
+    fun seFue(clave: String) = principal.post { equipos[clave]?.let { if (it.ble != null) equipos[clave] = it.copy(porRed = false) else if (!it.porQr) equipos.remove(clave) } }
+
+    // ------------------------------------------------------------ mandar
+
+    fun enviar(e: Equipo, cosas: List<Fuente>) {
+        if (cosas.isEmpty()) return
+        fondo.execute {
+            val mini = cosas.firstOrNull { it.item.c == "foto" || it.item.c == "video" }?.let { Miniaturas.enTexto(ctx, it) }
+            val items = cosas.map { it.item }; val bytes = items.sumOf { it.s }; val clave = e.clave
+            nodo.enviar(Persona(e.id, e.nombre, e.tipo), cosas, mini) { t -> llamar(clave, e, t, resumen(items), bytes) }
+        }
+    }
+
+    private fun llamar(clave: String, original: Equipo, t: Traspaso, que: String, bytes: Long): Canal {
+        val e = equipos[clave] ?: original; val id = e.id.takeIf { it.length == 16 }
+        if (e.ips.isNotEmpty() && nodo.alcanza(e.ips, e.puerto)) return nodo.directo(e.ips, e.puerto, id)(t)
+        val dev = e.ble ?: throw IOException("no contesta")
+        // No están en la misma red: por Bluetooth se ponen de acuerdo y este teléfono arma una red directa
+        EnlaceBle(ctx, dev).use { b ->
+            val f = b.leerFicha(); val ips = f.textos("a"); val p = f.n("p").toInt()
+            if (ips.isNotEmpty() && ips.any { x -> x !in e.ips } && nodo.alcanza(ips, p)) return nodo.directo(ips, p, f.s("i"))(t)
+            val red = try { Puente.crear(ctx) } catch (x: IOException) { throw Nodo.PuenteRoto(x.message ?: "No se pudo crear la red directa") }
+            val tok = codigo(8); val llamada = nodo.esperarLlamada(tok)
+            try {
+                b.escribir(Json.texto(mapOf("t" to "unete", "s" to red.ssid, "c" to red.clave, "h" to red.ip, "p" to nodo.puerto, "k" to tok, "i" to nodo.yo.id, "n" to ajustes.nombre.take(30), "q" to que.take(40), "b" to bytes)))
+                t.estado = Estado.ESPERANDO; oyente.traspaso(t)
+                for (i in 0 until 100) {
+                    try { return llamada.get(1, java.util.concurrent.TimeUnit.SECONDS).also { c -> if (id != null && c.idOtro != id) { c.cerrar(); throw IOException("no es el aparato que se buscaba") } } } catch (_: java.util.concurrent.TimeoutException) {}
+                    if (t.cancelado) throw IOException("cancelado")
+                    if (i % 2 == 1) { val r = try { b.leerRed() } catch (_: IOException) { null }; if (r?.n("no") == 1L) throw Nodo.Rechazo("rechazo") }
+                }
+                throw Nodo.PuenteRoto("${e.nombre} no se conectó a la red directa")
+            } finally { nodo.olvidarLlamada(tok); Puente.soltarLuego(ctx) }
+        }
+    }
+
+    // ------------------------------------------------------------ lo que llega por Bluetooth
+
+    fun mensajeBle(dev: android.bluetooth.BluetoothDevice, m: Map<String, Any?>) {
+        val id = m.s("i") ?: return; if (id.length != 16 || id in ajustes.bloqueados || ajustes.ven == Ven.NADIE) return
+        if (ajustes.ven == Ven.CONFIANZA && id !in ajustes.confianza) { radio.respuestas[dev.address] = "{\"no\":1}"; return }
+        val bytes = m.n("b"); val nombre = (m.s("n") ?: "").filter { it >= ' ' }.take(30).ifEmpty { "Alguien" }
+        radio.respuestas[dev.address] = "{}"
+        val tipoMsg = m.s("t"); if (tipoMsg != "unete" && tipoMsg != "pide") return
+        principal.post {
+            if (pedido != null || entrante != null) { radio.respuestas[dev.address] = "{\"no\":1}"; return@post }
+            val p = Pedido(id, nombre, (m.s("q") ?: "algo").filter { it >= ' ' }.take(40), bytes) { si ->
+                principal.post { pedido = null; Avisos.quitarOferta(ctx) }
+                if (!si) { radio.respuestas[dev.address] = "{\"no\":1}"; return@Pedido }
+                fondo.execute {
+                    try {
+                        if (tipoMsg == "unete") {
+                            val u = Puente.unir(ctx, m.s("s") ?: "", m.s("c") ?: "")
+                            try { nodo.unirse(m.s("h") ?: "", m.n("p").toInt(), id, m.s("k") ?: "", bytes, u.fabrica) } finally { u.soltar() }
+                        } else {
+                            val r = Puente.crear(ctx); nodo.darPase(id, bytes)
+                            radio.respuestas[dev.address] = Json.texto(mapOf("s" to r.ssid, "c" to r.clave, "h" to r.ip, "p" to nodo.puerto)); Puente.soltarLuego(ctx, 90_000)
+                        }
+                    } catch (e: Exception) { radio.respuestas[dev.address] = "{\"no\":1}"; decir(e.message ?: "No se pudo conectar") }
+                }
+            }
+            pedido = p; if (!aLaVista) Avisos.oferta(ctx, "$nombre quiere mandarte algo", p.que + (if (bytes > 0) ", ${peso(bytes)}" else ""), null)
+            principal.postDelayed({ if (pedido === p) p.responder(false) }, 60_000)
+        }
+    }
+
+    // ------------------------------------------------------------ avisos del motor
+
+    fun haySesion() = traspasos.any { it.estado.vivo } || web
+    private var pulsando = false
+    private val pulsar = object : Runnable { override fun run() { pulso++; if (traspasos.any { it.estado.vivo }) { if (pulso % 6 == 0) traspasos.lastOrNull { it.estado == Estado.PASANDO }?.let { Avisos.avance(ctx, it) }; principal.postDelayed(this, 100) } else { pulsando = false; Avisos.sinAvance(ctx); candados(false); refrescar() } } }
+
+    val oyente = object : Oyente {
+        override fun decidir(id: String): Boolean? = when {
+            id in ajustes.bloqueados -> false
+            id in ajustes.confianza -> true
+            ajustes.ven == Ven.CONFIANZA || ajustes.ven == Ven.NADIE -> false
+            else -> null
+        }
+        override fun oferta(e: Entrante) { principal.post {
+            if (entrante != null) { e.responder(false); return@post }
+            entrante = e; if (!aLaVista) Avisos.oferta(ctx, "${e.traspaso.con.nombre} quiere mandarte algo", resumen(e.traspaso.items) + (if (e.traspaso.total > 0) ", ${peso(e.traspaso.total)}" else ""), e.traspaso.mini)
+        } }
+        override fun ofertaTerminada(e: Entrante) { principal.post { if (entrante === e) { entrante = null; Avisos.quitarOferta(ctx) } } }
+        override fun traspaso(t: Traspaso) { principal.post {
+            if (t !in traspasos) { traspasos.add(t); if (traspasos.size > 40) traspasos.removeAt(0) }
+            pulso++
+            if (t.estado.vivo) { if (!pulsando) { pulsando = true; candados(true); if (aLaVista) Servicio.encender(ctx); principal.post(pulsar) } }
+            else {
+                if (t.inicio > 0 || t.envia) anotar(t)
+                if (t.estado == Estado.LISTO && !t.envia) { Avisos.llego(ctx, t); if (t.items.size == 1 && t.items[0].c in setOf("texto", "enlace") && ajustes.copiar) Acciones.copiar(ctx, t.items[0].v ?: "") }
+            }
+        } }
+    }
+    private fun anotar(t: Traspaso) { val r = Registro.de(t); val i = historial.indexOfFirst { it.x == r.x && it.envia == r.envia }; if (i >= 0) historial.removeAt(i); historial.add(0, r); while (historial.size > 300) historial.removeAt(historial.size - 1); guardarHistorial() }
+    fun guardarHistorial() { val l = historial.toList(); fondo.execute { Registro.guardar(ctx, l) } }
+
+    // El Wi-Fi y el procesador se quedan despiertos solo mientras algo pasa
+    private val cpu by lazy { ctx.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "zas:traspaso").apply { setReferenceCounted(false) } }
+    private val wifi by lazy { @Suppress("DEPRECATION") ctx.getSystemService(WifiManager::class.java).createWifiLock(if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, "zas:wifi").apply { setReferenceCounted(false) } }
+    private fun candados(si: Boolean) = try { if (si) { cpu.acquire(3_600_000); wifi.acquire() } else { if (cpu.isHeld) cpu.release(); if (wifi.isHeld) wifi.release() } } catch (_: Exception) {}
+
+    fun abrirWeb() { nodo.web.abrir(); nodo.web.ofrece = bandeja.toList(); web = true; Servicio.encender(ctx) }
+    fun cerrarWeb() { nodo.web.cerrar(); web = false; if (redPropia != null) { redPropia = null; Puente.soltarLuego(ctx, 0) }; refrescar() }
+}
+
+class Ajustes(c: Context) {
+    private val p = c.getSharedPreferences("zas", Context.MODE_PRIVATE)
+    val llave: Llave = p.getString("llave", null)?.let { try { Llave.desde(it) } catch (_: Exception) { null } } ?: Llave.nueva().also { p.edit().putString("llave", it.guardar()).apply() }
+    private val _nombre = mutableStateOf(p.getString("nombre", null) ?: "")
+    var nombre: String get() = _nombre.value.ifBlank { Zas.nombreDeFabrica() }; set(v) { _nombre.value = v.trim().take(40); p.edit().putString("nombre", v.trim().take(40)).apply() }
+    private val _ven = mutableStateOf(Ven.entries.getOrElse(p.getInt("ven", 0)) { Ven.TODOS })
+    var ven: Ven get() = _ven.value; set(v) { _ven.value = v; p.edit().putInt("ven", v.ordinal).putLong("diez", System.currentTimeMillis() + 600_000).apply() }
+    fun revisarDiez(f: () -> Unit) { if (ven == Ven.DIEZ && System.currentTimeMillis() > p.getLong("diez", 0)) { ven = Ven.CONFIANZA; f() } }
+
+    private fun bool(k: String, d: Boolean) = object : kotlin.properties.ReadWriteProperty<Any?, Boolean> {
+        val e = mutableStateOf(p.getBoolean(k, d))
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = e.value
+        override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: Boolean) { e.value = value; p.edit().putBoolean(k, value).apply() }
+    }
+    var siempre by bool("siempre", true)
+    var galeria by bool("galeria", true)
+    var copiar by bool("copiar", true)
+    var coloresSistema by bool("dinamico", false)
+    var vibrar by bool("vibrar", true)
+    var bienvenida by bool("bienvenida", true)
+    private val _tema = mutableIntStateOf(p.getInt("tema", 0))
+    var tema: Int get() = _tema.intValue; set(v) { _tema.intValue = v; p.edit().putInt("tema", v).apply() }
+
+    private val _conf = mutableStateOf(leerMapa("confianza")); private val _bloq = mutableStateOf(leerMapa("bloqueados"))
+    /** id → nombre con el que se conoció */
+    val confianza: Map<String, String> get() = _conf.value
+    val bloqueados: Map<String, String> get() = _bloq.value
+    private fun leerMapa(k: String): Map<String, String> = try { Json.objeto(p.getString(k, "{}")!!).mapValues { it.value.toString() } } catch (_: Exception) { emptyMap() }
+    private fun poner(k: String, m: Map<String, String>) { (if (k == "confianza") _conf else _bloq).value = m; p.edit().putString(k, Json.texto(m)).apply() }
+    fun confiar(id: String, n: String, si: Boolean) { if (id.length != 16) return; poner("confianza", if (si) confianza + (id to n) else confianza - id); if (si) poner("bloqueados", bloqueados - id) }
+    fun bloquear(id: String, n: String, si: Boolean) { if (id.length != 16) return; poner("bloqueados", if (si) bloqueados + (id to n) else bloqueados - id); if (si) poner("confianza", confianza - id) }
+}
+
+data class Registro(val x: String, val envia: Boolean, val con: String, val tipo: String, val items: List<Item>, val lugares: Map<Int, String>, val cuando: Long, val estado: Estado) {
+    val listo get() = estado == Estado.LISTO
+    companion object {
+        fun de(t: Traspaso) = Registro(t.x, t.envia, t.con.nombre, t.con.tipo, t.items.take(200), t.lugares.toMap(), System.currentTimeMillis(), t.estado)
+        private fun f(c: Context) = File(c.filesDir, "historial.json")
+        fun leer(c: Context): List<Registro> = try {
+            Json.lista(f(c).readText()).map { @Suppress("UNCHECKED_CAST") (it as Map<String, Any?>) }.map { o -> Registro(o.s("x")!!, o["e"] == true, o.s("c") ?: "", o.s("k") ?: "", o.objetos("i").map { Item.de(it) }, (o["l"] as? Map<*, *>)?.entries?.associate { it.key.toString().toInt() to it.value.toString() } ?: emptyMap(), o.n("t"), Estado.valueOf(o.s("s")!!)) }
+        } catch (_: Exception) { emptyList() }
+        @Synchronized fun guardar(c: Context, l: List<Registro>) = try { val t = File(c.filesDir, "historial.tmp"); t.writeText(Json.texto(l.map { mapOf("x" to it.x, "e" to it.envia, "c" to it.con, "k" to it.tipo, "i" to it.items.map { i -> i.mapa() }, "l" to it.lugares, "t" to it.cuando, "s" to it.estado.name) })); t.renameTo(f(c)); Unit } catch (_: Exception) {}
+    }
+}
