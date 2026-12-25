@@ -148,7 +148,7 @@ object Zas {
         if (e.ips.isNotEmpty() && nodo.alcanza(e.ips, e.puerto)) return nodo.directo(e.ips, e.puerto, id)(t)
         val dev = e.ble ?: throw IOException("no contesta")
         // No están en la misma red: por Bluetooth se ponen de acuerdo y este teléfono arma una red directa
-        EnlaceBle(ctx, dev).use { b ->
+        EnlaceBle.insistir(ctx) { equipos[clave]?.ble ?: dev }.use { b ->
             android.util.Log.i("Zas", "Bluetooth conectado con ${e.nombre}"); val f = b.leerFicha(); val ips = f.textos("a"); val p = f.n("p").toInt()
             if (ips.isNotEmpty() && ips.any { x -> x !in e.ips } && nodo.alcanza(ips, p)) return nodo.directo(ips, p, f.s("i"))(t)
             val red = try { Puente.crear(ctx) } catch (x: IOException) { throw Nodo.PuenteRoto(x.message ?: "No se pudo crear la red directa") }

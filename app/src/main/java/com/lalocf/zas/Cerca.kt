@@ -198,4 +198,12 @@ class EnlaceBle(c: Context, d: BluetoothDevice) : Closeable {
         if (!g.writeCharacteristic(ch)) throw IOException("no se pudo escribir"); if (esperar("esc", 10) != 0) throw IOException("no se pudo escribir")
     }
     override fun close() { try { g.disconnect() } catch (_: Exception) {}; try { g.close() } catch (_: Exception) {} }
+
+    companion object {
+        /** En Android el primer intento por Bluetooth falla seguido sin razón (error 133): se insiste, con la dirección más nueva. */
+        fun insistir(c: Context, dev: () -> BluetoothDevice): EnlaceBle {
+            for (i in 1..3) try { return EnlaceBle(c, dev()) } catch (e: IOException) { android.util.Log.w("Zas", "Bluetooth, intento $i: ${e.message}"); if (i == 3) throw Nodo.PuenteRoto("No se pudo hablar por Bluetooth. Acérquenlos y revisa que siga abierta la app en el otro"); Thread.sleep(500L * i) }
+            throw IOException()
+        }
+    }
 }
