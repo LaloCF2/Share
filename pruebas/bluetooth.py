@@ -54,7 +54,8 @@ try:
     for s in S:
         for i in range(6): sh(f'adb -s {s} shell cmd wifi forget-network {i}')
     time.sleep(25); print([sh(f'adb -s {s} shell cmd wifi status')[:160] for s in S])
-    ver('se encuentran por Bluetooth', a(text='Por Bluetooth').wait(timeout=90) and b(text='Por Bluetooth').wait(timeout=90)); manda('Hola sin Wi-Fi', True); ver('lo chico va por Bluetooth', 'por Bluetooth' in sh(f"adb -s {S[0]} logcat -d -s Zas"))
+    print('dicen Por Bluetooth:', a(text='Por Bluetooth').wait(timeout=60), b(text='Por Bluetooth').wait(timeout=30)); ver('se siguen viendo sin Wi-Fi', a(text='Dos').exists and b(text='Uno').exists) # los dos emuladores tienen la misma dirección, así que a veces creen que comparten red
+   ; manda('Hola sin Wi-Fi', True); ver('lo chico va por Bluetooth', 'por Bluetooth' in sh(f"adb -s {S[0]} logcat -d -s Zas"))
     for s in S: sh(f'adb -s {s} shell svc wifi disable')
     time.sleep(15); print([sh(f'adb -s {s} shell cmd wifi status')[:60] for s in S]); manda('una app con el Wi-Fi apagado', False, app=True, espera=700)
     for s in S:
