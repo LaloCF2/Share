@@ -1,0 +1,58 @@
+name: Compilar IPA
+on:
+  push: { branches: [main, desarrollo], paths: ['ios/**', 'core/**', '.github/workflows/ios.yml'] }
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: 'ipa-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.14.3' }
+      - run: xcodebuild -version; brew install xcodegen ldid 2>&1 | tail -1
+      - name: Compilar la app
+        run: |
+          cd ios && xcodegen -q
+          xcodebuild -project Zas.xcodeproj -scheme Zas -configuration Release -destination 'generic/platform=iOS' -derivedDataPath /tmp/d CODE_SIGNING_ALLOWED=NO build > /tmp/dev.log 2>&1 || { grep -E "error:" /tmp/dev.log | sort -u | sed "s|$GITHUB_WORKSPACE/ios/||" | cut -c1-300 | head -90; tail -8 /tmp/dev.log; exit 1; }
+          grep -E "warning:.*(Swift 6|deprecated)" /tmp/dev.log | wc -l
+      - name: Armar el IPA
+        run: |
+          mkdir -p /tmp/ipa/Payload salida && cp -R /tmp/d/Build/Products/Release-iphoneos/Zas.app /tmp/ipa/Payload/ && A=/tmp/ipa/Payload/Zas.app
+          ls $A $A/PlugIns; ldid -S $A/PlugIns/ZasCompartir.appex/ZasCompartir; ldid -Sios/permisos.plist $A/Zas; ldid -e $A/Zas | grep -c Hotspot
+          (cd /tmp/ipa && zip -qry9 "$GITHUB_WORKSPACE/salida/Zas.ipa" Payload); ls -la salida
+      - uses: actions/upload-artifact@v4
+        with: { name: Zas-ipa, path: salida/Zas.ipa }
+      - name: Probar en el simulador contra otro Zas
+        run: |
+          set +e; SOLO_MOTOR=1 gradle -q :core:compa || exit 1; J="java -jar $PWD/core/build/libs/zas-compa.jar"
+          D=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; l=[(k,x['name'],x['udid']) for k,v in sorted(d.items()) if '.iOS-' in k for x in v if 'iPhone' in x['name']]; p=[x for x in l if x[1] in('iPhone 17','iPhone 16')] or l; print(p[-1][2])")
+          xcrun simctl boot $D; xcrun simctl bootstatus $D | tail -1; mkdir -p /tmp/capturas-ios /tmp/envia /tmp/recibe
+          python3 -c "
+          import struct,zlib,math
+          w,h=900,700; r=b''.join(b'\0'+b''.join(bytes((int(90+80*math.sin(x/140)),int(130+70*math.sin((x+y)/190)),int(150+90*y/h))) for x in range(w)) for y in range(h))
+          c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)); open('/tmp/envia/foto.png','wb').write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+c(b'IDAT',zlib.compress(r))+c(b'IEND',b''))"
+          dd if=/dev/urandom of=/tmp/envia/grande.bin bs=1m count=300 2>/dev/null
+          cd ios; xcodebuild build-for-testing -project Zas.xcodeproj -scheme Zas -destination "id=$D" -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- > /tmp/sim.log 2>&1 || { grep -E "error:" /tmp/sim.log | sort -u | cut -c1-300 | head -40; tail -20 /tmp/sim.log; exit 1; }
+          R=$(ls /tmp/dd/Build/Products/*.xctestrun | head -1); P() { xcodebuild test-without-building -xctestrun "$R" -destination "id=$D" -only-testing:Pruebas/Pruebas/$1 >> /tmp/test.log 2>&1; echo "$1: $?"; }
+          P test1Bienvenida
+          ($J recibir /tmp/recibe > /tmp/compa.txt 2>&1 &); sleep 3; cat /tmp/compa.txt; I=$(grep -o 'id=.*' /tmp/compa.txt | cut -c4-)
+          (dns-sd -R "Zas-${I:0:12}" _zas._tcp local 48900 "i=$I" "n=Compu de prueba" k=pc > /dev/null 2>&1 &)
+          P test2Mandar; F=0
+          cmp /tmp/envia/grande.bin /tmp/recibe/grande.bin && cmp /tmp/envia/foto.png /tmp/recibe/foto.png && echo "BIEN de iPhone a Kotlin" || { echo "FALLA de iPhone a Kotlin"; F=1; }; grep -v PASANDO /tmp/compa.txt | tail -5
+          recibe() { rm -f /tmp/lista-para-recibir /tmp/sin-app-abierta; (while [ ! -f /tmp/lista-para-recibir ]; do sleep 1; done; sleep 4; $J mandar 127.0.0.1:48901 /tmp/envia/foto.png /tmp/envia/grande.bin "texto:Hola desde la compu" > /tmp/mandar.txt 2>&1
+            while [ ! -f /tmp/sin-app-abierta ]; do sleep 1; done; curl -s -m 5 -o /dev/null -w 'sin clave: %{http_code}\n' http://127.0.0.1:48901/ > /tmp/web.txt) & P test3Recibir; }
+          recibe; tail -3 /tmp/mandar.txt; cat /tmp/web.txt; B=$(find ~/Library/Developer/CoreSimulator/Devices/$D/data/Containers/Data/Application -name 'grande*.bin' -path '*Documents*' | head -1)
+          cmp "$B" /tmp/envia/grande.bin && echo "BIEN de Kotlin a iPhone" || { echo "FALLA de Kotlin a iPhone"; F=1; }
+          xcrun simctl ui $D appearance dark; export TEST_RUNNER_SUFIJO=-oscuro; P test2Mandar; recibe
+          grep -E "error:|Test Case.*(passed|failed)" /tmp/test.log | sed "s|$GITHUB_WORKSPACE/||" | cut -c1-260 | head -40; ls /tmp/capturas-ios; exit $F
+      - name: Capturas para revisar
+        if: always()
+        run: |
+          mkdir -p /tmp/c && cd /tmp/c && for f in /tmp/capturas-ios/*.png; do [ -f "$f" ] && sips -Z 1100 -s format jpeg -s formatOptions 75 "$f" --out "$(basename "${f%.png}").jpg" >/dev/null; done
+          ls | head -1 | grep -q . || exit 0
+          git init -q . && git checkout -qb x && git add -A && git -c user.name=CI -c user.email=ci@users.noreply.github.com commit -qm "Capturas de iPhone" && git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY.git" x:capturas-ios

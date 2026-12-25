@@ -1,0 +1,99 @@
+import CoreImage.CIFilterBuiltins
+import SwiftUI
+
+/// Como la pregunta de AirDrop.
+struct Oferta: View {
+    @EnvironmentObject var z: Zas; let e: Entrante; @State private var siempre = false
+    var body: some View {
+        let t = e.traspaso
+        VStack(spacing: 14) {
+            Text(t.con.nombre).font(.title3.weight(.bold)).multilineTextAlignment(.center)
+            Text("quiere mandarte \(resumen(t.items))\(t.total > 0 ? ", " + peso(t.total) : "")").font(.subheadline).multilineTextAlignment(.center)
+            if let i = Miniaturas.deTexto(t.mini) { Image(uiImage: i).resizable().scaledToFit().frame(maxHeight: 210).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+            else if let x = t.items.first(where: { $0.c == "texto" || $0.c == "enlace" }) { Text(x.v ?? "").font(.callout).lineLimit(6).frame(maxWidth: .infinity, alignment: .leading).padding(14).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+            else { Circulo(id: t.con.id, tipo: t.con.tipo, lado: 72) }
+            Text("Código \(t.pin ?? ""). Debe ser igual en el otro aparato.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Toggle("Aceptar siempre lo que mande", isOn: $siempre).font(.subheadline).tint(.jamaica)
+            HStack(spacing: 10) { Button("Rechazar") { e.responder(false) }.buttonStyle(Lleno(suave: true)); Button("Aceptar") { if siempre { z.confianza[t.con.id] = t.con.nombre }; e.responder(true) }.buttonStyle(Lleno()) }
+        }.padding(20).frame(maxWidth: 330).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 30, style: .continuous)).padding(24)
+    }
+}
+struct PedidoV: View {
+    let p: Pedido
+    var body: some View {
+        VStack(spacing: 14) {
+            Circulo(id: p.de, tipo: "", lado: 72); Text(p.nombre).font(.title3.weight(.bold)); Text("quiere mandarte \(p.que)\(p.bytes > 0 ? ", " + peso(p.bytes) : "")").font(.subheadline).multilineTextAlignment(.center)
+            Text("No comparten Wi-Fi, así que tu iPhone va a entrar un momento a la red del otro aparato.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            HStack(spacing: 10) { Button("Rechazar") { p.responder(false) }.buttonStyle(Lleno(suave: true)); Button("Aceptar") { p.responder(true) }.buttonStyle(Lleno()) }
+        }.padding(20).frame(maxWidth: 330).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 30, style: .continuous)).padding(24)
+    }
+}
+struct RedManualV: View {
+    let red: RedManual; @Environment(\.dismiss) private var cerrar; @State private var copiada = false
+    var body: some View {
+        NavigationView { VStack(alignment: .leading, spacing: 18) {
+            Text("Esta copia de Zas no puede cambiar de Wi-Fi sola. Entra tú a esta red en Ajustes, sección Wi-Fi, y regresa aquí: el envío sigue solo.")
+            VStack(alignment: .leading, spacing: 4) { Text("Red").font(.subheadline).foregroundStyle(.secondary); Text(red.ssid).font(.title3.weight(.semibold)).textSelection(.enabled) }
+            VStack(alignment: .leading, spacing: 4) { Text("Contraseña").font(.subheadline).foregroundStyle(.secondary); Text(red.clave).font(.title3.weight(.semibold)).textSelection(.enabled) }
+            Spacer(); Button(copiada ? "Copiada" : "Copiar la contraseña") { UIPasteboard.general.string = red.clave; copiada = true }.buttonStyle(Lleno())
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).navigationTitle("Entra a esta red").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { cerrar() } } } }.navigationViewStyle(.stack).media()
+    }
+}
+struct Detalle: View {
+    @EnvironmentObject var z: Zas; let e: Equipo; @Environment(\.dismiss) private var cerrar
+    var body: some View {
+        NavigationView { Form {
+            Section { VStack(spacing: 10) { Circulo(id: e.id, tipo: e.tipo, lado: 92); Text(e.nombre).font(.title2.weight(.bold)) }.frame(maxWidth: .infinity) }.listRowBackground(Color.clear)
+            Section { Toggle("De confianza", isOn: Binding(get: { z.confianza[e.id] != nil }, set: { z.confianza[e.id] = $0 ? e.nombre : nil })).disabled(e.id.count != 16) } footer: { Text("Lo que mande se acepta solo, sin preguntarte.") }
+            Section { Button("Bloquear", role: .destructive) { z.bloqueados[e.id] = e.nombre; z.confianza[e.id] = nil; z.equipos[e.clave] = nil; cerrar() } } footer: { Text("Deja de aparecer y no puede mandarte nada.") }
+        }.toolbar { ToolbarItem(placement: .confirmationAction) { Button("Listo") { cerrar() } } } }.navigationViewStyle(.stack).media()
+    }
+}
+
+struct QrV: View {
+    let t: String
+    var body: some View { Image(uiImage: QrV.dibujar(t)).interpolation(.none).resizable().scaledToFit().padding(16).background(.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous)).accessibilityLabel("Código QR") }
+    static func dibujar(_ t: String) -> UIImage { let f = CIFilter.qrCodeGenerator(); f.message = Data(t.utf8); f.correctionLevel = "M"; guard let o = f.outputImage?.transformed(by: .init(scaleX: 8, y: 8)), let c = CIContext().createCGImage(o, from: o.extent) else { return UIImage() }; return UIImage(cgImage: c) }
+}
+struct SinApp: View {
+    @EnvironmentObject var z: Zas; @State private var ips: [String] = []; @State private var copiado = false
+    var body: some View {
+        NavigationView { ScrollView { VStack(spacing: 18) {
+            Text(z.bandeja.isEmpty ? "El otro escanea y te manda lo que quiera desde su navegador." : "El otro escanea y descarga \(resumen(z.bandeja.map(\.item))). También puede mandarte cosas.").multilineTextAlignment(.center).foregroundStyle(.secondary)
+            if let ip = ips.first { let u = z.web.enlace(ip); let corto = String(u.split(separator: "#")[0])
+                QrV(t: u).frame(maxWidth: 280); Button(copiado ? "Copiado" : corto) { UIPasteboard.general.string = corto; copiado = true; DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiado = false } }.font(.headline)
+                Text("Los dos deben estar en el mismo Wi-Fi, o el otro conectado a tu Punto de acceso personal.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            } else { Text("Ahora mismo no estás en ninguna red. Entra a un Wi-Fi, o enciende tu Punto de acceso personal en Ajustes y que el otro se conecte a él.").multilineTextAlignment(.center) }
+            Text("Al cerrar, la página deja de funcionar. El navegador no puede cifrar: úsalo en una red de confianza.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }.padding(24).frame(maxWidth: 480).frame(maxWidth: .infinity) }.navigationTitle("Sin app").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Cerrar") { z.cerrarWeb() } } } }.navigationViewStyle(.stack)
+        .task { while !Task.isCancelled { ips = Red.direcciones(); try? await Task.sleep(nanoseconds: 2_000_000_000) } }
+    }
+}
+
+struct EscribirV: View {
+    let f: (String) -> Void; @State private var t = ""; @Environment(\.dismiss) private var cerrar; @FocusState private var foco: Bool
+    var body: some View { NavigationView { TextEditor(text: $t).focused($foco).font(.body).padding(.horizontal, 14).overlay(alignment: .topLeading) { if t.isEmpty { Text("Escribe o pega aquí").foregroundStyle(.tertiary).padding(.horizontal, 19).padding(.top, 8).allowsHitTesting(false) } }
+        .navigationTitle("Texto o enlace").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { cerrar() } }; ToolbarItem(placement: .confirmationAction) { Button("Listo") { let x = t; cerrar(); f(x) }.disabled(t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) } }.onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { foco = true } } }.navigationViewStyle(.stack).media() }
+}
+struct WifiV: View {
+    let f: (String, String) -> Void; @State private var s = "", p = ""; @Environment(\.dismiss) private var cerrar
+    var body: some View { NavigationView { Form { Section { TextField("Nombre de la red", text: $s); TextField("Contraseña", text: $p) } footer: { Text("iOS no deja que las apps lean tus contraseñas guardadas, así que hay que escribirla.") } }.textInputAutocapitalization(.never).disableAutocorrection(true)
+        .navigationTitle("Red Wi-Fi").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { cerrar() } }; ToolbarItem(placement: .confirmationAction) { Button("Listo") { cerrar(); f(s, p) }.disabled(s.isEmpty || (!p.isEmpty && p.count < 8)) } } }.navigationViewStyle(.stack).media() }
+}
+struct Bienvenida: View {
+    @EnvironmentObject var z: Zas; @State private var n = ""; let seguir: () -> Void
+    var body: some View {
+        ScrollView { VStack(spacing: 30) {
+            Text("Pasa lo que sea,\na quien esté cerca").font(.largeTitle.weight(.bold)).multilineTextAlignment(.center).padding(.top, 50)
+            VStack(alignment: .leading, spacing: 22) {
+                fila("iphone.radiowaves.left.and.right", "Entre iPhone y Android", "Los dos con Zas abierta se encuentran solos.")
+                fila("wifi.slash", "Con Wi-Fi o sin él", "Si no comparten red, se conectan directo.")
+                fila("lock", "Cifrado", "Va de un aparato al otro, sin pasar por internet.")
+            }
+            VStack(alignment: .leading, spacing: 8) { Text("Así te van a ver").font(.subheadline).foregroundStyle(.secondary); TextField("Tu nombre", text: $n).textFieldStyle(.plain).padding(14).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+            Button("Continuar") { z.nombreGuardado = String(n.trimmingCharacters(in: .whitespaces).prefix(40)); seguir() }.buttonStyle(Lleno())
+            Text("Ahora iOS te va a pedir permiso para Bluetooth y la red local. Sin ellos no se puede encontrar a nadie.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }.padding(28).frame(maxWidth: 520).frame(maxWidth: .infinity) }.onAppear { n = z.nombre }.interactiveDismissDisabled()
+    }
+    private func fila(_ i: String, _ t: String, _ d: String) -> some View { HStack(spacing: 18) { Image(systemName: i).font(.title).foregroundStyle(Color.jamaica).frame(width: 46); VStack(alignment: .leading, spacing: 2) { Text(t).font(.headline); Text(d).font(.subheadline).foregroundStyle(.secondary) } } }
+}

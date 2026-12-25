@@ -1,0 +1,107 @@
+import SwiftUI
+
+struct Compartir: View {
+    @EnvironmentObject var z: Zas; @Environment(\.horizontalSizeClass) private var ancho; @State private var detalle: Equipo?, para: Equipo?
+    private var lista: [Equipo] { z.equipos.values.sorted { let a = z.confianza[$0.id] != nil, b = z.confianza[$1.id] != nil; return a != b ? a : $0.nombre.localizedCompare($1.nombre) == .orderedAscending } }
+    var body: some View {
+        ScrollView { VStack(alignment: .leading, spacing: 26) {
+            if !z.bandeja.isEmpty { bandeja.transition(.move(edge: .top).combined(with: .opacity)) }
+            personas
+            ForEach(enCurso) { Curso(t: $0) }
+            if z.bandeja.isEmpty { VStack(alignment: .leading, spacing: 14) { Text("¿Qué quieres mandar?").font(.title3.weight(.semibold)); Opciones(para: nil) } }
+        }.padding(20).frame(maxWidth: 700).frame(maxWidth: .infinity).animation(.spring(response: 0.42, dampingFraction: 0.82), value: z.bandeja.count) }
+        .background(Color(.systemGroupedBackground).ignoresSafeArea())
+        .navigationTitle("Zas")
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) { Menu { Picker("¿Quién te ve?", selection: $z.ven) { ForEach(Ven.allCases) { Text($0.titulo).tag($0) } } } label: { Label("Te ven: \(z.ven.titulo)", systemImage: z.ven == .nadie ? "eye.slash" : z.ven == .confianza ? "person.crop.circle.badge.checkmark" : "eye") } }
+            ToolbarItem(placement: .navigationBarTrailing) { Button { Elegir.qr { z.conectar($0) } } label: { Label("Escanear un QR de Zas", systemImage: "qrcode.viewfinder") } }
+        }
+        .sheet(item: $detalle) { Detalle(e: $0).environmentObject(z) }
+        .sheet(item: $para) { e in NavigationView { ScrollView { Opciones(para: e) { para = nil }.padding(20) }.navigationTitle("Para \(e.nombre)").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { para = nil } } } }.navigationViewStyle(.stack).environmentObject(z).media() }
+    }
+    private var enCurso: [Traspaso] { _ = z.pulso; return z.traspasos.filter { t in if t.estado == .esperando && !t.envia { return false }; if t.estado.vivo { return true }; return Date().timeIntervalSince(t.fin ?? .distantPast) < 9 && !(t.estado == .listo && t.envia) }.suffix(3) }
+
+    /// Igual que la hoja de compartir: arriba lo que se manda, abajo a quién.
+    private var bandeja: some View {
+        let l = z.bandeja.map(\.item), b = l.reduce(0) { $0 + $1.s }
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) { VStack(alignment: .leading, spacing: 2) { Text(resumen(l)).font(.headline).lineLimit(2); Text((b > 0 ? peso(b) + ". " : "") + "Toca a quién se lo mandas").font(.subheadline).foregroundStyle(.secondary) }; Spacer()
+                Button { z.bandeja = [] } label: { Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.hierarchical).foregroundStyle(.secondary) }.accessibilityLabel("Quitar todo") }
+            ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 10) { ForEach(z.bandeja.prefix(40)) { f in
+                Button { z.bandeja.removeAll { $0.id == f.id } } label: { Mini(f: f).frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)).overlay(alignment: .topTrailing) { Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.55)).padding(4) } }.buttonStyle(Hundir()).accessibilityLabel("Quitar \(f.item.corto)") } } }
+            HStack(spacing: 10) { Menu { OpcionesMenu() } label: { Text("Agregar").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 15, style: .continuous)) }.foregroundStyle(.primary); Button("Sin app") { z.abrirWeb() }.buttonStyle(Lleno(suave: true)) }
+        }.padding(18).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    @ViewBuilder private var personas: some View {
+        if lista.isEmpty {
+            ZStack { Aros(); VStack(spacing: 6) {
+                Text("Buscando aparatos cerca").font(.headline)
+                Text("Abre Zas en el otro aparato. Si no lo tiene, usa “Sin app”.").font(.subheadline).foregroundStyle(.secondary)
+                if z.estorbo != nil { Button("Permitir la red local en Ajustes") { ajustesDeLaApp() }.font(.subheadline.weight(.semibold)).padding(.top, 4) }
+                else if z.radio.negado { Button("Permitir Bluetooth en Ajustes") { ajustesDeLaApp() }.font(.subheadline.weight(.semibold)).padding(.top, 4) }
+                else if z.radio.apagado { Text("El Bluetooth está apagado").font(.subheadline).foregroundStyle(.orange) }
+            }.multilineTextAlignment(.center).padding(.horizontal, 30).padding(.vertical, 12).background(Color(.systemGroupedBackground).opacity(0.85).blur(radius: 14)) }.frame(maxWidth: .infinity).frame(height: 260)
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92, maximum: 130), spacing: 8, alignment: .top)], spacing: 18) { ForEach(lista) { e in Persona_(e: e) { z.bandeja.isEmpty ? (para = e) : z.enviar(e, z.bandeja) } detalle: { detalle = e }.transition(.scale.combined(with: .opacity)) } }.padding(.vertical, 6)
+        }
+    }
+}
+@MainActor func ajustesDeLaApp() { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
+extension View { @ViewBuilder func media() -> some View { if #available(iOS 16, *) { presentationDetents([.medium, .large]) } else { self } } }
+
+private struct Persona_: View {
+    @EnvironmentObject var z: Zas; let e: Equipo, tocar: () -> Void, detalle: () -> Void
+    private var t: Traspaso? { _ = z.pulso; return z.traspasos.last { $0.con.id.prefix(12) == e.clave && ($0.estado.vivo || Date().timeIntervalSince($0.fin ?? .distantPast) < 2.6) } }
+    var body: some View {
+        let t = self.t
+        Button(action: tocar) { VStack(spacing: 7) {
+            Circulo(id: e.id, tipo: e.tipo, avance: t?.estado == .pasando ? t?.fraccion : nil, espera: t?.estado == .conectando || t?.estado == .esperando, listo: t?.estado == .listo)
+            Text(e.nombre).font(.footnote.weight(.medium)).lineLimit(2).multilineTextAlignment(.center).foregroundStyle(.primary)
+            Text(texto(t)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        }.frame(maxWidth: .infinity) }.buttonStyle(Hundir())
+        .contextMenu { Button { detalle() } label: { Label("Opciones", systemImage: "slider.horizontal.3") }; Button { z.confianza[e.id] = z.confianza[e.id] == nil ? e.nombre : nil } label: { Label(z.confianza[e.id] == nil ? "De confianza" : "Quitar de confianza", systemImage: "checkmark.seal") } }
+    }
+    private func texto(_ t: Traspaso?) -> String { switch t?.estado { case nil: return e.punto != nil || e.porQr ? "Cerca" : "Bluetooth"; case .conectando: return "Conectando"; case .esperando: return "Esperando"; case .pasando: return "\(Int((t?.fraccion ?? 0) * 100)) %"; case .listo: return "Enviado"; default: return "No pasó" } }
+}
+
+private struct Curso: View {
+    @EnvironmentObject var z: Zas; @ObservedObject var t: Traspaso
+    var body: some View {
+        let _ = z.pulso
+        VStack(alignment: .leading, spacing: 10) {
+            HStack { VStack(alignment: .leading, spacing: 2) { Text(titulo).font(.headline); Text(detalle).font(.subheadline).foregroundStyle(.secondary).monospacedDigit() }; Spacer()
+                if t.estado.vivo { Button { z.cancelar(t) } label: { Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.hierarchical) }.accessibilityLabel("Cancelar") }
+                else if t.estado == .listo, t.items.count == 1 { Button(t.items[0].c == "texto" ? "Copiar" : "Abrir") { Acciones.abrir(t.items[0], t.lugares[0]) }.font(.body.weight(.semibold)) } }
+            if t.estado == .pasando { ProgressView(value: t.fraccion).animation(.linear(duration: 0.2), value: t.fraccion) }
+        }.padding(18).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+    private var titulo: String { let n = t.con.nombre; switch t.estado { case .listo: return "Llegó de \(n)"; case .conectando: return "Conectando con \(n)"; case .esperando: return "Esperando a que \(n) acepte"; case .pasando: return (t.envia ? "Mandando a " : "Recibiendo de ") + n; default: return t.error ?? "No pasó" } }
+    private var detalle: String { switch t.estado { case .pasando: return ["\(peso(t.hecho)) de \(peso(t.total))", t.velocidad > 0 ? "\(peso(t.velocidad))/s" : "", cuanto(t.faltan)].filter { !$0.isEmpty }.joined(separator: ", "); case .esperando: return t.pin.map { "Debe ver el código \($0)" } ?? resumen(t.items); default: return resumen(t.items) } }
+}
+extension Zas { func cancelar(_ t: Traspaso) { nodo.cancelar(t) } }
+
+// MARK: Lo que se puede mandar
+
+struct Opcion: Identifiable { let id: String, icono: String, color: Color, hacer: @MainActor (@escaping ([Fuente]) -> Void) -> Void }
+@MainActor private let opciones: [Opcion] = [
+    .init(id: "Fotos", icono: "photo.on.rectangle", color: Color(0xE08A00)) { Elegir.fotos($0) },
+    .init(id: "Archivos", icono: "folder", color: Color(0x0D7FC4)) { Elegir.archivos($0) },
+    .init(id: "Texto", icono: "text.alignleft", color: Color(0xD3224C)) { Elegir.texto($0) },
+    .init(id: "Contacto", icono: "person.crop.circle", color: Color(0x6B7280)) { Elegir.contacto($0) },
+    .init(id: "Copiado", icono: "doc.on.clipboard", color: Color(0x7447D1)) { Elegir.copiado($0) },
+    .init(id: "Ubicación", icono: "location", color: Color(0x4F9A14)) { Elegir.lugar($0) },
+    .init(id: "Wi-Fi", icono: "wifi", color: Color(0x00897B)) { Elegir.wifi($0) },
+]
+struct Opciones: View {
+    @EnvironmentObject var z: Zas; let para: Equipo?; var cerrar: () -> Void = {}
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 74, maximum: 110), spacing: 10, alignment: .top)], spacing: 18) {
+            ForEach(opciones) { o in boton(o.id, o.icono, o.color) { let e = para; cerrar(); DispatchQueue.main.asyncAfter(deadline: .now() + (e == nil ? 0 : 0.55)) { o.hacer { l in poner(l, e) } } } }
+            if para == nil { boton("Sin app", "qrcode", Color(0x1F2937)) { z.abrirWeb() } }
+        }
+    }
+    private func boton(_ t: String, _ i: String, _ c: Color, _ f: @escaping () -> Void) -> some View { Button(action: f) { VStack(spacing: 7) { Image(systemName: i).font(.system(size: 25, weight: .medium)).foregroundStyle(.white).frame(width: 62, height: 62).background(c.gradiente, in: RoundedRectangle(cornerRadius: 15, style: .continuous)); Text(t).font(.caption).foregroundStyle(.primary) }.frame(maxWidth: .infinity) }.buttonStyle(Hundir()) }
+}
+struct OpcionesMenu: View { var body: some View { ForEach(opciones) { o in Button { o.hacer { poner($0, nil) } } label: { Label(o.id, systemImage: o.icono) } } } }
+@MainActor private func poner(_ l: [Fuente], _ e: Equipo?) { if l.isEmpty { return }; if let e = e { Zas.yo.enviar(e, l) } else { Zas.yo.bandeja += l } }
