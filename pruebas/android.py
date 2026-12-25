@@ -19,7 +19,9 @@ adb('settings put global hide_error_dialogs 1'); sh('adb install -g -r app/build
 from PIL import Image
 im = Image.effect_mandelbrot((1200, 900), (-2.2, -1.2, 1.0, 1.2), 60).convert('L'); Image.merge('RGB', (im.point(lambda v: min(255, v * 2)), im, im.point(lambda v: 255 - v))).save('/tmp/envia/foto.png')
 open('/tmp/envia/grande.bin', 'wb').write(os.urandom(80_000_000)); open('/tmp/envia/otro.bin', 'wb').write(os.urandom(3_000_000))
-compa = subprocess.Popen(['java', '-jar', JAR, 'recibir', '/tmp/recibe'], stdout=open('/tmp/compa.txt', 'w'), stderr=subprocess.STDOUT); sh('adb forward tcp:49900 tcp:48900')
+os.environ['ZAS_LLAVE'] = '/tmp/llave'
+def otro(): return subprocess.Popen(['java', '-jar', JAR, 'recibir', '/tmp/recibe'], stdout=open('/tmp/compa.txt', 'a'), stderr=subprocess.STDOUT, env={**os.environ, 'ZAS_LLAVE': '/tmp/llave-compu'})
+compa = otro(); sh('adb forward tcp:49900 tcp:48900')
 def mandar(*a, nombre='Laptop de Ana'): return subprocess.Popen(['java', '-jar', JAR, 'mandar', '127.0.0.1:49900', *a], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, 'ZAS_NOMBRE': nombre})
 
 d = u2.connect(); d.implicitly_wait(12); adb('settings put system font_scale 1.0'); d.app_start(PK)
@@ -65,6 +67,37 @@ except Exception as e: ver('modo sin app', False, f'{u} {e}')
 # Red directa: en el emulador puede no haber, así que solo se informa
 toca('No compartimos Wi-Fi'); r = d(textContains='Que entre a esta red').wait(timeout=45); print('red directa:', d(textContains='Contraseña ').info['text'].replace('\n', ' ') if r else 'no disponible aquí'); foto('red-directa')
 d.press('back'); time.sleep(1); toca('Historial'); time.sleep(1); foto('historial'); toca('Ajustes'); foto('ajustes')
+toca('Compartir')
+# Enlace de verdad, con el internet del emulador
+adb("am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'nota' -n com.lalocf.zas/.MainActivity"); time.sleep(2); d(description='Quitar todo').click(); toca('App'); time.sleep(3); d(className='android.widget.EditText').set_text('Zas'); time.sleep(3); d(checkable=True).click(); toca('Agregar 1'); time.sleep(3); toca('Enlace'); time.sleep(1.5)
+ver('el enlace no acepta apps', d(textContains='no acepta apps').wait(timeout=5)); foto('enlace-app'); d.press('back'); d(description='Quitar todo').click()
+if i and API >= 30:
+    adb(f'am start -a android.intent.action.SEND -d content://media/external/images/media/{i[1]} -t image/png --eu android.intent.extra.STREAM content://media/external/images/media/{i[1]} --grant-read-uri-permission -n {PK}/.MainActivity')
+    if d(text='Enlace').wait(timeout=12):
+        d(text='Enlace').click(); time.sleep(1.5); toca('5 días'); foto('enlace'); d(scrollable=True).scroll.to(text='Crear enlace'); toca('Crear enlace'); ok = d(text='Tu enlace está listo').wait(timeout=60); ver('crea el enlace', ok); foto('enlace-listo')
+        if ok: d(scrollable=True).scroll.to(text='Borrar ahora'); toca('Borrar ahora'); ver('borra el enlace', d(textContains='Enlace borrado').wait(timeout=20))
+        # En espera: el otro se va y luego regresa
+        compa.kill(); ver('el que se fue desaparece', d(text='Compu de prueba').wait_gone(timeout=60) or d(textContains='No están cerca').wait(timeout=30)); foto('no-esta'); d(text='Compu de prueba').click(); ver('queda en espera', d(textContains='cuando aparezca').wait(timeout=10)); d(description='Quitar todo').click(); foto('en-espera')
+        for f in os.listdir('/tmp/recibe'): os.remove('/tmp/recibe/' + f)
+        compa = otro(); time.sleep(3); adb("am start -a android.intent.action.VIEW -d 'zas://conectar?h=10.0.2.2&p=48900'"); time.sleep(12); ver('al aparecer se manda solo', any(x.endswith('.png') for x in os.listdir('/tmp/recibe')), sh('tail -3 /tmp/compa.txt'))
+        # Desde el menú Compartir, directo a la persona
+        k = re.search(r'id=(\w{16})', open('/tmp/compa.txt').read())[1]; [os.remove('/tmp/recibe/' + f) for f in os.listdir('/tmp/recibe')]
+        ver('sale en el menú Compartir', 'zas-' + k in adb('dumpsys shortcut com.lalocf.zas'))
+        adb(f'am start -a android.intent.action.SEND -d content://media/external/images/media/{i[1]} -t image/png --eu android.intent.extra.STREAM content://media/external/images/media/{i[1]} --es android.intent.extra.shortcut.ID zas-{k} --grant-read-uri-permission -n {PK}/.MainActivity'); time.sleep(7); ver('compartir directo a una persona', any(x.endswith('.png') for x in os.listdir('/tmp/recibe')))
+# Pausa
+open('/tmp/envia/pesado.bin', 'wb').write(os.urandom(1000) * 600_000); p = mandar('/tmp/envia/pesado.bin'); toca('Aceptar', 25)
+if d(description='Pausar').wait(timeout=8):
+    d(description='Pausar').click(); ok = d(description='Seguir').wait(timeout=5); foto('en-pausa'); time.sleep(3); ver('pausa', ok and p.poll() is None); d(description='Seguir').click()
+else: print('pasó tan rápido que no dio tiempo de pausar')
+p.communicate(timeout=120); ver('sigue después de la pausa', p.returncode == 0)
+# Álbum
+toca('Álbum'); d(className='android.widget.EditText').set_text('Fiesta'); time.sleep(2); toca('Abrir el álbum'); time.sleep(2); foto('album'); u = next((x.info['text'] for x in d(textStartsWith='http://')), ''); B = f"http://127.0.0.1:49900/{u.rsplit('/', 1)[-1]}/"
+try:
+    for q in ('Beto', 'Caro'): urllib.request.urlopen(urllib.request.Request(B + f'subir?n={q}.png&de={q}', open('/tmp/envia/foto.png', 'rb').read(), {'X-Zas': '1', 'Content-Type': 'image/png'}), timeout=20).read()
+    time.sleep(1.5); import json, io, zipfile; j = json.loads(urllib.request.urlopen(B + 'lista', timeout=8).read()); ver('álbum: todos ven lo de todos', j['album'] == 'Fiesta' and [x['a'] for x in j['items']] == ['Beto', 'Caro'], j)
+    ver('álbum: miniatura', urllib.request.urlopen(B + 'm/0', timeout=8).read()[:2] == b'\xff\xd8'); z = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(B + 'zip', timeout=20).read())); ver('álbum: zip', z.testzip() is None and len(z.namelist()) == 2); ver('álbum: cuenta', d(textContains='Ya llegaron 2').wait(timeout=8))
+except Exception as e: ver('álbum', False, repr(e))
+d.press('back'); time.sleep(1); ver('el álbum sigue abierto atrás', d(textContains='Álbum abierto').wait(timeout=8)); foto('album-atras'); d(text='Cerrar').click()
 adb('cmd uimode night yes'); toca('Compartir'); foto('oscuro'); toca('Compu de prueba'); time.sleep(1); foto('oscuro-elegir'); d.press('back'); toca('Ajustes'); foto('oscuro-ajustes'); toca('Compartir')
 adb('wm size 1600x2560'); adb('wm density 240'); time.sleep(3); adb('settings put system accelerometer_rotation 0'); adb('settings put system user_rotation 1'); time.sleep(3); foto('tablet'); adb('wm size reset'); adb('wm density reset')
 r = sh("adb logcat -d -b crash"); ver('sin cierres', PK not in r, r[-1500:]); compa.kill()

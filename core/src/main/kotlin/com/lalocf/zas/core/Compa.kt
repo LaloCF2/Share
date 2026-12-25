@@ -39,7 +39,8 @@ object Compa {
     @JvmStatic fun main(a: Array<String>) {
         val dir = File(if (a.getOrNull(0) == "recibir") a[1] else System.getProperty("java.io.tmpdir") + "/zas-compa"); dir.mkdirs()
         val fin = CountDownLatch(1); var bien = false
-        val n = Nodo(Llave.nueva(), { System.getenv("ZAS_NOMBRE") ?: "Compu de prueba" }, "pc", DestinoCarpeta(dir), object : Oyente {
+        val llave = System.getenv("ZAS_LLAVE")?.let(::File)?.let { f -> if (f.exists()) Llave.desde(f.readText()) else Llave.nueva().also { f.writeText(it.guardar()) } } ?: Llave.nueva()
+        val n = Nodo(llave, { System.getenv("ZAS_NOMBRE") ?: "Compu de prueba" }, "pc", DestinoCarpeta(dir), object : Oyente {
             override fun decidir(id: String) = true
             override fun oferta(e: Entrante) = e.responder(true)
             override fun traspaso(t: Traspaso) {

@@ -125,6 +125,8 @@ object Zas {
             val t = System.currentTimeMillis()
             for ((k, e) in equipos.toMap()) if (!e.porQr && !e.porRed && t - e.visto > 25_000) equipos.remove(k)
             ajustes.revisarDiez { refrescar() }; if (aLaVista && ++vuelta % 4 == 1) buscarNimbo()
+            // Los que entraron por QR no avisan cuando se van: se les toca la puerta de vez en cuando
+            if (vuelta % 3 == 0) for (e in equipos.values.filter { it.porQr && !it.porRed && it.ble == null }) if (traspasos.none { it.estado.vivo && it.con.id == e.id }) fondo.execute { if (!nodo.alcanza(e.ips, e.puerto)) principal.post { equipos.remove(e.clave) } }
             enlaces.removeAll { !it.vivo }
             principal.postDelayed(this, 5000)
         }
