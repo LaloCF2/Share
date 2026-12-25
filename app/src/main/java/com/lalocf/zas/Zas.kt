@@ -110,7 +110,7 @@ object Zas {
             android.content.IntentFilter().apply { addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED); addAction(WifiManager.WIFI_STATE_CHANGED_ACTION) }, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
         principal.post(limpieza)
     }
-    private val cambioRed = Runnable { misIps = direcciones(); equipos.toMap().forEach { (k, e) -> if (e.ble == null && e.porRed) equipos.remove(k) else if (e.porQr && !mismaRed(e.ips)) { if (e.ble == null) equipos.remove(k) else equipos[k] = e.copy(porQr = false, porRed = false) } }; vecinos.reiniciar(); radio.cambioFicha() }
+    private val cambioRed = Runnable { misIps = direcciones(); equipos.toMap().forEach { (k, e) -> if (e.ble == null && e.porRed) equipos.remove(k) else if (e.porQr && e.ble != null && !mismaRed(e.ips)) equipos[k] = e.copy(porQr = false, porRed = false) }; vecinos.reiniciar(); radio.cambioFicha() }
 
     private val cambioRadio = Runnable { for ((k, e) in equipos.toMap()) if (e.ble != null && ctx.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.isEnabled != true) equipos[k] = e.copy(ble = null); refrescar() }
 

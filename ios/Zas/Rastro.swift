@@ -61,15 +61,25 @@ private func hace(_ t: Date) -> String { Date().timeIntervalSince(t) < 60 ? "hac
 /// Todos los aparatos que conoces: los que están aquí y dónde viste a los demás.
 struct AparatosV: View {
     @EnvironmentObject var z: Zas; @Environment(\.dismiss) private var cerrar; @State private var uno: Equipo?
+    private var cerca: [Equipo] { z.equipos.values.filter { $0.tipo != "nube" }.sorted { $0.nombre < $1.nombre } }
+    private func visto(_ id: String) -> Visto? { z.recuerdos.vistos?[id] }
+    private var lejos: [Equipo] {
+        var l: [Equipo] = z.recuerdos.conocidos.map { Equipo(id: $0.id, nombre: $0.nombre, tipo: $0.tipo) }; let ya = Set(l.map(\.id))
+        for (k, v) in z.confianza where !ya.contains(k) { l.append(Equipo(id: k, nombre: v, tipo: "")) }
+        l = l.filter { $0.id.count == 16 && z.equipos[$0.clave] == nil && z.bloqueados[$0.id] == nil }
+        func t(_ e: Equipo) -> Date { visto(e.id)?.t ?? .distantPast }
+        return Array(l.sorted { t($0) > t($1) }.prefix(20))
+    }
+    private func texto(_ e: Equipo) -> String { guard let v = visto(e.id) else { return "Sin datos todavía" }; return "Visto \(hace(v.t))" + (v.la != nil ? ", con lugar en el mapa" : "") }
     var body: some View {
-        let cerca = z.equipos.values.filter { $0.tipo != "nube" }.sorted { $0.nombre < $1.nombre }, ids = Set(cerca.map(\.clave))
-        let lejos = (z.recuerdos.conocidos.map { Equipo(id: $0.id, nombre: $0.nombre, tipo: $0.tipo) } + z.confianza.filter { c in !z.recuerdos.conocidos.contains { $0.id == c.key } }.map { Equipo(id: $0.key, nombre: $0.value, tipo: "") }).filter { $0.id.count == 16 && !ids.contains($0.clave) && z.bloqueados[$0.id] == nil }.sorted { (z.recuerdos.vistos?[$0.id]?.t ?? .distantPast) > (z.recuerdos.vistos?[$1.id]?.t ?? .distantPast) }
-        NavigationView { Group {
-            if cerca.isEmpty && lejos.isEmpty { VStack(spacing: 8) { Text("Todavía no conoces ninguno").font(.title3.weight(.semibold)); Text("Aquí van a salir los aparatos con los que compartas. Abre Zas en el otro para empezar.").foregroundStyle(.secondary).multilineTextAlignment(.center) }.padding(30).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemGroupedBackground)) }
-            else { List { if !cerca.isEmpty { Section("Cerca") { ForEach(cerca) { fila($0, "Está cerca") } } }
-                if !lejos.isEmpty { Section("No están cerca") { ForEach(lejos.prefix(20)) { e in fila(e, z.recuerdos.vistos?[e.id].map { "Visto \(hace($0.t))" + ($0.la != nil ? ", con lugar en el mapa" : "") } ?? "Sin datos todavía") } } } } }
-        }.navigationTitle("Ubicar").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Listo") { cerrar() } } } }.navigationViewStyle(.stack)
+        let c = cerca, l = lejos
+        NavigationView { Group { if c.isEmpty && l.isEmpty { nadie } else { lista(c, l) } }.navigationTitle("Ubicar").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Listo") { cerrar() } } } }.navigationViewStyle(.stack)
         .fullScreenCover(item: $uno) { UbicarV(e0: $0).environmentObject(z) }
+    }
+    private var nadie: some View { VStack(spacing: 8) { Text("Todavía no conoces ninguno").font(.title3.weight(.semibold)); Text("Aquí van a salir los aparatos con los que compartas. Abre Zas en el otro para empezar.").foregroundStyle(.secondary).multilineTextAlignment(.center) }.padding(30).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(.systemGroupedBackground)) }
+    private func lista(_ c: [Equipo], _ l: [Equipo]) -> some View {
+        List { if !c.isEmpty { Section("Cerca") { ForEach(c) { fila($0, "Está cerca") } } }
+            if !l.isEmpty { Section("No están cerca") { ForEach(l) { fila($0, texto($0)) } } } }
     }
     private func fila(_ e: Equipo, _ t: String) -> some View { Button { uno = e } label: { HStack(spacing: 14) { Circulo(id: e.id, tipo: e.tipo, lado: 44); VStack(alignment: .leading, spacing: 2) { Text(e.nombre).font(.body.weight(.medium)); Text(t).font(.subheadline).foregroundStyle(.secondary) }; Spacer(); Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }.padding(.vertical, 3) }.foregroundStyle(.primary) }
 }
@@ -80,40 +90,50 @@ struct UbicarV: View {
     @State private var nivel = 0.0; @State private var viva = false; @State private var rumbo = 0; @State private var ondas = false; @State private var mas = false; @State private var toque = Date.distantPast
     private let golpe = UIImpactFeedbackGenerator(style: .soft)
     private var e: Equipo { z.equipos[e0.clave] ?? e0 }; private var aqui: Bool { z.equipos[e0.clave] != nil }
+    private var suena: Bool { z.sonando == "sonando" }
+    private var frase: String { viva ? que(nivel) : aqui ? "Está en tu mismo Wi-Fi" : "No está cerca" }
     var body: some View {
-        let v = z.recuerdos.vistos?[e.id], suena = z.sonando == "sonando"
         ZStack {
             sabor(e.id).overlay(Color.black.opacity(0.28)).ignoresSafeArea()
-            GeometryReader { g in let m = min(g.size.width, g.size.height * 0.6)
-                ZStack {
-                    ForEach(0..<3) { i in Circle().stroke(.white.opacity(0.16), lineWidth: 1.5).frame(width: m * (0.42 + 0.26 * CGFloat(i))) }
-                    if suena && !quieto { ForEach(0..<2) { i in Circle().stroke(.white.opacity(ondas ? 0 : 0.7), lineWidth: 4).frame(width: m * (ondas ? 0.96 : 0.4)).animation(.easeOut(duration: 1.2).repeatForever(autoreverses: false).delay(Double(i) * 0.6), value: ondas) } }
-                    Circle().fill(.white.opacity(viva ? 0.95 : 0.35)).frame(width: m * (viva ? 0.3 + 0.6 * nivel : 0.3)).animation(.spring(response: 0.7, dampingFraction: 0.75), value: nivel)
-                    Image(systemName: iconoTipo(e.tipo)).font(.system(size: m * 0.12, weight: .medium)).foregroundStyle(sabor(e.id))
-                }.frame(maxWidth: .infinity).position(x: g.size.width / 2, y: g.size.height * 0.36)
-            }.accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack { Text(e.nombre).font(.headline); Spacer(); Button { cerrar() } label: { Image(systemName: "xmark").font(.body.weight(.bold)).frame(width: 44, height: 44).background(.white.opacity(0.2), in: Circle()) }.accessibilityLabel("Cerrar") }
-                Spacer()
-                Text(viva ? que(nivel) : aqui ? "Está en tu mismo Wi-Fi" : "No está cerca").font(.system(size: 38, weight: .bold)).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
-                Text(detalle(v)).font(.title3).opacity(0.85).fixedSize(horizontal: false, vertical: true)
-                if let t = queja { Text(t).font(.subheadline.weight(.medium)).padding(.top, 4).fixedSize(horizontal: false, vertical: true) }
-                HStack(spacing: 14) {
-                    if aqui { boton(suena ? "Callar" : z.sonando == "llamando" ? "Llamando…" : "Sonar", suena ? "speaker.slash.fill" : "speaker.wave.3.fill") { suena ? z.dejarDeSonar() : z.hacerSonar(e) }.disabled(z.sonando == "llamando") }
-                    if let a = v?.la, let o = v?.lo { boton("Mapa", "map.fill") { let m = MKMapItem(placemark: MKPlacemark(coordinate: .init(latitude: a, longitude: o))); m.name = "Aquí viste a \(e.nombre)"; m.openInMaps() } }
-                    boton("Más", "ellipsis") { mas = true }
-                }.padding(.top, 20)
-            }.foregroundStyle(.white).padding(24)
+            GeometryReader { g in dibujo(min(g.size.width, g.size.height * 0.6)).frame(maxWidth: .infinity).position(x: g.size.width / 2, y: g.size.height * 0.36) }.accessibilityHidden(true)
+            letras(z.recuerdos.vistos?[e.id]).foregroundStyle(.white).padding(24)
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $mas) { MasV(e: e, aqui: aqui).environmentObject(z).tint(.jamaica).media() }
         .onChange(of: suena) { ondas = $0 }
         .onDisappear { z.dejarDeSonar() }
-        .task { while !Task.isCancelled {
-            let s = z.senales[e0.clave]; viva = s?.viva == true
-            if viva, let s = s { nivel = s.nivel; rumbo = s.rumbo; if nivel > 0.3, Date().timeIntervalSince(toque) > 1.5 - 1.25 * nivel { toque = Date(); golpe.impactOccurred(intensity: 0.4 + 0.6 * nivel) } }
-            try? await Task.sleep(nanoseconds: 200_000_000) } }
+        .task { while !Task.isCancelled { sentir(); try? await Task.sleep(nanoseconds: 200_000_000) } }
     }
+    private func sentir() {
+        guard let s = z.senales[e0.clave], s.viva else { viva = false; return }; viva = true; nivel = s.nivel; rumbo = s.rumbo
+        // Como un detector: toca más seguido entre más cerca
+        if nivel > 0.3, Date().timeIntervalSince(toque) > 1.5 - 1.25 * nivel { toque = Date(); golpe.impactOccurred(intensity: 0.4 + 0.6 * nivel) }
+    }
+    private func dibujo(_ m: CGFloat) -> some View {
+        let lado: CGFloat = m * (viva ? 0.3 + 0.6 * CGFloat(nivel) : 0.3)
+        return ZStack {
+            ForEach(0..<3) { i in Circle().stroke(Color.white.opacity(0.16), lineWidth: 1.5).frame(width: m * (0.42 + 0.26 * CGFloat(i))) }
+            if suena && !quieto { ForEach(0..<2) { i in onda(m, Double(i) * 0.6) } }
+            Circle().fill(Color.white.opacity(viva ? 0.95 : 0.35)).frame(width: lado).animation(.spring(response: 0.7, dampingFraction: 0.75), value: nivel)
+            Image(systemName: iconoTipo(e.tipo)).font(.system(size: m * 0.12, weight: .medium)).foregroundStyle(viva ? sabor(e.id) : Color.white)
+        }
+    }
+    private func onda(_ m: CGFloat, _ tarda: Double) -> some View { Circle().stroke(Color.white.opacity(ondas ? 0 : 0.7), lineWidth: 4).frame(width: m * (ondas ? 0.96 : 0.4)).animation(.easeOut(duration: 1.2).repeatForever(autoreverses: false).delay(tarda), value: ondas) }
+    private func letras(_ v: Visto?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack { Text(e.nombre).font(.headline); Spacer(); Button { cerrar() } label: { Image(systemName: "xmark").font(.body.weight(.bold)).frame(width: 44, height: 44).background(Color.white.opacity(0.2), in: Circle()) }.accessibilityLabel("Cerrar") }
+            Spacer()
+            Text(frase).font(.system(size: 38, weight: .bold)).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
+            Text(detalle(v)).font(.title3).opacity(0.85).fixedSize(horizontal: false, vertical: true)
+            if let t = queja { Text(t).font(.subheadline.weight(.medium)).padding(.top, 4).fixedSize(horizontal: false, vertical: true) }
+            HStack(spacing: 14) {
+                if aqui { boton(suena ? "Callar" : z.sonando == "llamando" ? "Llamando…" : "Sonar", suena ? "speaker.slash.fill" : "speaker.wave.3.fill") { if suena { z.dejarDeSonar() } else { z.hacerSonar(e) } }.disabled(z.sonando == "llamando") }
+                if let a = v?.la, let o = v?.lo { boton("Mapa", "map.fill") { mapa(a, o) } }
+                boton("Más", "ellipsis") { mas = true }
+            }.padding(.top, 20)
+        }
+    }
+    private func mapa(_ a: Double, _ o: Double) { let m = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: a, longitude: o))); m.name = "Aquí viste a \(e.nombre)"; m.openInMaps() }
     private var queja: String? { switch z.sonando { case "no": return "\(e.nombre) no te tiene de confianza. En ese aparato, deja presionado el tuyo y activa “De confianza”."; case "viejo": return "\(e.nombre) tiene una versión vieja de Zas. Actualízala."; case "fallo": return "No se pudo avisar. Acércate un poco más."; case "listo": return "Ya lo encontraron."; default: return nil } }
     private func detalle(_ v: Visto?) -> String { if viva { return rumbo > 0 ? "Te estás acercando" : rumbo < 0 ? "Te estás alejando" : "Camina despacio: el círculo crece cuando te acercas" }; if aqui { return "No se siente su Bluetooth, así que no sé qué tan cerca. Hazlo sonar" }; return v.map { "Lo viste \(hace($0.t))" } ?? "Zas lo ubica cuando tiene la app abierta y el Bluetooth encendido" }
     private func boton(_ t: String, _ i: String, _ f: @escaping () -> Void) -> some View { Button(action: f) { VStack(spacing: 8) { Image(systemName: i).font(.title2).frame(width: 66, height: 66).background(.white.opacity(0.2), in: Circle()); Text(t).font(.footnote.weight(.medium)) } }.buttonStyle(Hundir()) }
