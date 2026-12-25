@@ -31,9 +31,17 @@ Los primeros 4 bytes deciden: `ZAS1` es la app; `GET`, `HEAD` o `POST` es el nav
 Cada registro: largo (4 bytes) + AES-256-GCM(tipo ‖ contenido). El nonce es 4 ceros + contador de 8 bytes por sentido. Tipo `J`: JSON. Tipo `D`: datos, hasta 256 KB.
 
 ## Conversación
-- Los dos: `{t:"hola",v:1,n,k,tok?}`
+- Los dos: `{t:"hola",v:2,n,k,tok?}`
 - Manda: `{t:"oferta",x:id,items:[{n,s,m,d,c,v?}],mini?}`. Texto, enlace, lugar y wifi viajan en `v`.
 - Recibe: `{t:"si",desde:[bytes que ya tiene]}` o `{t:"no",por:"rechazo"|"espacio"}`
 - Por cada archivo: `{t:"item",i,desde}`, datos, `{t:"fin",i}`
 - Recibe: `{t:"listo"}`. Cualquiera puede decir `{t:"alto"}`.
+- **Pausa (v2):** cualquiera manda `{t:"pausa"}` y `{t:"sigue"}`. Mientras dura, el que manda suelta `{t:"late"}` cada 5 segundos para que la conexión siga viva. Solo se usa si el otro dijo `v` 2 o más.
 - Si se corta, el que manda vuelve a llamar con el mismo `x` y sigue sin preguntar otra vez.
+
+## Página del navegador
+Todo cuelga de `/<clave>/`, que va en el QR y muere al cerrar. `#<id>` al final deja que otra app Zas se conecte; `#album` dice que es para el navegador.
+
+- `lista`: `{de,album?,zip,items:[{…,a:quién lo puso}]}`
+- `f/<n>`: el archivo, acepta `Range`. `m/<n>`: miniatura JPEG. `zip`: todo junto, sin comprimir.
+- `POST subir?n=&d=&de=` con la cabecera `X-Zas: 1`. `subir?c=texto` para textos.

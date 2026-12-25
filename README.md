@@ -6,6 +6,12 @@ Pasa lo que sea entre Android y iPhone, a quien esté cerca. Fotos, videos, arch
 - **Con Wi-Fi o sin él.** Si no comparten red, el Android arma una red directa (5 GHz si se puede) y el otro entra.
 - **Cifrado de punta a punta**, con un código de 4 números que debe ser igual en los dos. Nada pasa por internet.
 - **Si se corta, sigue donde se quedó.**
+- **Si no está cerca, espera:** se manda solo cuando aparezca.
+- **Enlace para alguien lejos:** con QR, de 1 a 7 días, contraseña y límite de descargas. Usa [storage.to](https://storage.to), que no acepta apps ni programas.
+- **Álbum entre varios:** todos escanean un QR, suben sus fotos y se llevan las de los demás.
+- **Pausar y seguir**, desde cualquiera de los dos aparatos, y mandar otra vez desde el historial.
+- **Pasar lo copiado** a tus aparatos de confianza con un toque.
+- **Nimbo** aparece como un aparato más, y los mods de FNF se abren en **FunkVault** (Android).
 - **Sin app:** el otro escanea un QR y descarga o manda desde su navegador.
 
 | | Android | iPhone |
@@ -13,7 +19,7 @@ Pasa lo que sea entre Android y iPhone, a quien esté cerca. Fotos, videos, arch
 | Desde | Android 8 | iOS 15 |
 | Descarga | *Actions › Compilar APK › Artifacts › Zas-apk* | *Actions › Compilar IPA › Artifacts › Zas-ipa* |
 | Desde otras apps | Compartir › Zas | Compartir › Zas |
-| Recibir con la app cerrada | Sí | No: iOS duerme las apps que no están en pantalla |
+| Recibir con la app cerrada | Sí | No, pero si sales a la mitad termina de pasar y se ve en la pantalla de bloqueo |
 
 No aparece dentro de AirDrop ni de Quick Share: los dos aparatos usan Zas, o uno de ellos usa **Sin app**.
 
