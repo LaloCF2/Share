@@ -29,6 +29,7 @@ def toca(t, s=12, parte=False):
     e = d(textContains=t) if parte else d(text=t)
     if e.wait(timeout=s): e.click(); return True
     ver(f'está el botón "{t}"', False); return False
+def limpia(): [os.remove('/tmp/recibe/' + f) for f in os.listdir('/tmp/recibe') if os.path.isfile('/tmp/recibe/' + f)]
 def baja(t):
     if not d(text=t).exists and d(scrollable=True).exists: d(scrollable=True).scroll.to(text=t)
     toca(t)
@@ -81,14 +82,14 @@ if i and API >= 30:
         if ok: baja('Borrar ahora'); ver('borra el enlace', d(textContains='Enlace borrado').wait(timeout=20))
         # En espera: el otro se va y luego regresa
         compa.kill(); ver('el que se fue desaparece', d(text='Compu de prueba').wait_gone(timeout=60) or d(textContains='No están cerca').wait(timeout=30)); foto('no-esta'); d(text='Compu de prueba').click(); ver('queda en espera', d(textContains='cuando aparezca').wait(timeout=10)); d(description='Quitar todo').click(); foto('en-espera')
-        for f in os.listdir('/tmp/recibe'): os.remove('/tmp/recibe/' + f)
+        limpia()
         compa = otro(); time.sleep(3); adb("am start -a android.intent.action.VIEW -d 'zas://conectar?h=10.0.2.2&p=48900'"); time.sleep(12); ver('al aparecer se manda solo', any(x.endswith('.png') for x in os.listdir('/tmp/recibe')), sh('tail -3 /tmp/compa.txt'))
         # Desde el menú Compartir, directo a la persona
-        k = re.search(r'id=(\w{16})', open('/tmp/compa.txt').read())[1]; [os.remove('/tmp/recibe/' + f) for f in os.listdir('/tmp/recibe')]
+        k = re.search(r'id=(\w{16})', open('/tmp/compa.txt').read())[1]; limpia()
         ver('sale en el menú Compartir', 'zas-' + k in adb('dumpsys shortcut com.lalocf.zas'))
         adb(f'am start -a android.intent.action.SEND -d content://media/external/images/media/{i[1]} -t image/png --eu android.intent.extra.STREAM content://media/external/images/media/{i[1]} --es android.intent.extra.shortcut.ID zas-{k} --grant-read-uri-permission -n {PK}/.MainActivity'); time.sleep(7); ver('compartir directo a una persona', any(x.endswith('.png') for x in os.listdir('/tmp/recibe')))
 # Pausa
-open('/tmp/envia/pesado.bin', 'wb').write(os.urandom(1000) * 1_500_000); p = mandar('/tmp/envia/pesado.bin'); d(text='Aceptar').wait(timeout=25); d.jsonrpc.setConfigurator({'waitForIdleTimeout': 50}); toca('Aceptar'); t0 = time.time()
+open('/tmp/envia/pesado.bin', 'wb').write(os.urandom(1000) * 1_500_000); p = mandar('/tmp/envia/pesado.bin'); d(text='Aceptar').wait(timeout=25); d.jsonrpc.setConfigurator({'waitForIdleTimeout': 50}); toca('Aceptar'); t0 = time.time(); ver('la pregunta se quita al aceptar', d(textContains='quiere mandarte algo').wait_gone(timeout=3))
 if d(description='Pausar').wait(timeout=8):
     d(description='Pausar').click(); ok = d(description='Seguir').wait(timeout=5); foto('en-pausa'); time.sleep(3); ver('pausa', ok and p.poll() is None); d(description='Seguir').click()
 else: print('pasó tan rápido que no dio tiempo de pausar', p.poll(), round(time.time() - t0, 1)); foto('sin-pausar')

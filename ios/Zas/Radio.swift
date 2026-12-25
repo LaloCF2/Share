@@ -6,7 +6,7 @@ import UIKit
 final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralManagerDelegate {
     static let servicio = CBUUID(string: "5a617300-9b1e-4c1d-8a53-6c616c6f6366"), fichaU = CBUUID(string: "5a617301-9b1e-4c1d-8a53-6c616c6f6366"), buzonU = CBUUID(string: "5a617302-9b1e-4c1d-8a53-6c616c6f6366"), redU = CBUUID(string: "5a617303-9b1e-4c1d-8a53-6c616c6f6366")
     private let mio: String; private var c: CBCentralManager?, p: CBPeripheralManager?; private var anuncia = false, prendido = false
-    private var vistos: [UUID: CBPeripheral] = [:], conocidos: [UUID: String] = [:], intentos: [UUID: Date] = [:], enlaces: [UUID: Enlace] = [:], leyendo = false
+    private var vistos: [UUID: CBPeripheral] = [:], conocidos: [UUID: String] = [:], intentos: [UUID: Date] = [:], enlaces: [UUID: EnlaceBle] = [:], leyendo = false
     var respuestas: [UUID: Obj] = [:]; private var lecturas: [UUID: Data] = [:]
     var vi: ((Equipo) -> Void)?, mensaje: ((UUID, Obj) -> Void)?, ficha: (() -> Data)?, conozco: ((String) -> Equipo?)?
     init(mio: String) { self.mio = mio }
@@ -31,10 +31,10 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralManagerDelega
             guard let k = try? await enlazar(x.identifier), let f = try? await k.leer(Radio.fichaU), let i = f.s("i"), i.count == 16 else { return }
             conocidos[x.identifier] = i; vi?(Equipo(id: i, nombre: String((f.s("n") ?? "").prefix(40)), tipo: f.s("k") ?? "", ips: f["a"] as? [String] ?? [], puerto: Int(f.n("p")), ble: x.identifier)) }
     }
-    @MainActor func enlazar(_ u: UUID) async throws -> Enlace {
+    @MainActor func enlazar(_ u: UUID) async throws -> EnlaceBle {
         guard let c = c, c.state == .poweredOn, let x = vistos[u] else { throw Falla.puente("Enciende el Bluetooth") }
         for _ in 0..<50 where enlaces[u] != nil { try await Task.sleep(nanoseconds: 200_000_000) }
-        let e = Enlace(x); enlaces[u] = e; do { try await e.abrir { c.connect(x) }; return e } catch { soltar(u); throw error }
+        let e = EnlaceBle(x); enlaces[u] = e; do { try await e.abrir { c.connect(x) }; return e } catch { soltar(u); throw error }
     }
     func soltar(_ u: UUID) { if let e = enlaces.removeValue(forKey: u) { c?.cancelPeripheralConnection(e.p) } }
     func centralManager(_ m: CBCentralManager, didConnect x: CBPeripheral) { x.delegate = enlaces[x.identifier]; x.discoverServices([Radio.servicio]) }
@@ -62,7 +62,7 @@ final class Radio: NSObject, CBCentralManagerDelegate, CBPeripheralManagerDelega
 }
 
 /// Una plática por Bluetooth con otro aparato, paso por paso.
-final class Enlace: NSObject, CBPeripheralDelegate {
+final class EnlaceBle: NSObject, CBPeripheralDelegate {
     let p: CBPeripheral; private var sigue: CheckedContinuation<Data, Error>?, turno = 0
     init(_ p: CBPeripheral) { self.p = p }
     @MainActor private func paso(_ seg: Double, _ f: () -> Void) async throws -> Data {

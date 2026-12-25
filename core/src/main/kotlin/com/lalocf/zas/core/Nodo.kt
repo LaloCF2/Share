@@ -266,6 +266,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
                 c.socket.soTimeout = 0
                 val vigia = hilos.submit { try { c.socket.getInputStream().let { while (e.pendiente) { if (c.socket.isClosed) break; if (it.available() > 0) { c.leerJson(); break }; Thread.sleep(250) } } } catch (x: Alto) { e.respuesta.completeExceptionally(x) } catch (_: Exception) { if (e.pendiente) e.respuesta.complete(false) } }
                 val si = try { e.respuesta.get(170, TimeUnit.SECONDS) } catch (x: java.util.concurrent.ExecutionException) { throw x.cause!! } catch (x: java.util.concurrent.TimeoutException) { e.respuesta.complete(false); false }
+                ent = null; oyente.ofertaTerminada(e) // la pregunta se quita al contestar, no al terminar de pasar
                 vigia.get(2, TimeUnit.SECONDS)
                 if (!si) { c.json("t" to "no", "por" to "rechazo"); Thread.sleep(100); c.cerrar(); return }
             }

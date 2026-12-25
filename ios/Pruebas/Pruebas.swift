@@ -20,9 +20,23 @@ final class Pruebas: XCTestCase {
     func test3Recibir() {
         continueAfterFailure = true; abre([:]); FileManager.default.createFile(atPath: "/tmp/lista-para-recibir", contents: nil)
         let b = app.buttons["Aceptar"]; XCTAssert(b.waitForExistence(timeout: 60), "no llegó la oferta"); foto("06-oferta" + sufijo); b.tap()
+        let p = app.buttons["Pausar"]; if p.waitForExistence(timeout: 3) { p.tap(); if app.buttons["Seguir"].waitForExistence(timeout: 4) { Thread.sleep(forTimeInterval: 2); foto("06-pausa" + sufijo); app.buttons["Seguir"].tap() } }
         XCTAssert(hay("Llegó de", 60), "no llegó"); foto("07-llego" + sufijo)
         app.tabBars.buttons["Historial"].tap(); foto("08-historial" + sufijo); app.tabBars.buttons["Ajustes"].tap(); foto("09-ajustes" + sufijo); app.tabBars.buttons["Compartir"].tap()
         let s = app.buttons["Sin app"].firstMatch; if !s.isHittable { app.swipeUp() }; s.tap(); XCTAssert(app.navigationBars["Sin app"].waitForExistence(timeout: 8)); foto("10-sin-app" + sufijo)
         FileManager.default.createFile(atPath: "/tmp/sin-app-abierta", contents: nil); Thread.sleep(forTimeInterval: 14)
+    }
+    /// Sube una foto de verdad a storage.to, revisa el enlace y lo borra.
+    func test4Lejos() {
+        continueAfterFailure = true; abre(["ZAS_ARCHIVOS": "/tmp/envia/foto.png"])
+        let e = app.buttons["Enlace"].firstMatch; XCTAssert(e.waitForExistence(timeout: 15), "no está Enlace"); e.tap()
+        XCTAssert(app.navigationBars["Enlace para alguien lejos"].waitForExistence(timeout: 8)); foto("11-enlace"); app.navigationBars.buttons["Crear"].tap()
+        XCTAssert(app.navigationBars["Tu enlace está listo"].waitForExistence(timeout: 60), "no se creó el enlace"); foto("12-enlace-listo")
+        let b = app.buttons["Borrar ahora"]; if !b.isHittable { app.swipeUp() }; b.tap(); XCTAssert(hay("Enlace borrado", 20), "no se borró el enlace")
+    }
+    func test5Album() {
+        continueAfterFailure = true; abre([:]); let a = app.buttons["Álbum"].firstMatch; XCTAssert(a.waitForExistence(timeout: 15)); if !a.isHittable { app.swipeUp() }; a.tap()
+        XCTAssert(app.buttons["Abrir el álbum"].waitForExistence(timeout: 8)); foto("13-album"); app.buttons["Abrir el álbum"].tap(); Thread.sleep(forTimeInterval: 2); foto("14-album-abierto")
+        XCTAssert(app.buttons["Cerrar álbum"].exists, "no se abrió el álbum")
     }
 }

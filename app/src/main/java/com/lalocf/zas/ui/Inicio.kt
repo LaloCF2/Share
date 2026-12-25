@@ -41,7 +41,7 @@ import com.lalocf.zas.core.*
     val permisos = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { Zas.refrescar() }
     androidx.activity.compose.BackHandler(act.pagina != 0) { act.pagina = 0 }
     val sn = remember { SnackbarHostState() }
-    LaunchedEffect(Zas.aviso) { Zas.aviso?.let { t -> Zas.aviso = null; sn.showSnackbar(t) } }
+    LaunchedEffect(Zas.aviso) { Zas.aviso?.let { t -> sn.showSnackbar(t); Zas.aviso = null } }
     Box(Modifier.fillMaxSize().background(cs.background)) {
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
             val ancho = maxWidth > 720.dp
