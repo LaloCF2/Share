@@ -76,7 +76,7 @@ struct EscribirV: View {
         .navigationTitle("Texto o enlace").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { cerrar() } }; ToolbarItem(placement: .confirmationAction) { Button("Listo") { let x = t; cerrar(); f(x) }.disabled(t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) } }.onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { foco = true } } }.navigationViewStyle(.stack).media() }
 }
 struct WifiV: View {
-    let f: (String, String) -> Void; @State private var s = "", p = ""; @Environment(\.dismiss) private var cerrar
+    let f: (String, String) -> Void; @State private var s = ""; @State private var p = ""; @Environment(\.dismiss) private var cerrar
     var body: some View { NavigationView { Form { Section { TextField("Nombre de la red", text: $s); TextField("Contraseña", text: $p) } footer: { Text("iOS no deja que las apps lean tus contraseñas guardadas, así que hay que escribirla.") } }.textInputAutocapitalization(.never).disableAutocorrection(true)
         .navigationTitle("Red Wi-Fi").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { cerrar() } }; ToolbarItem(placement: .confirmationAction) { Button("Listo") { cerrar(); f(s, p) }.disabled(s.isEmpty || (!p.isEmpty && p.count < 8)) } } }.navigationViewStyle(.stack).media() }
 }

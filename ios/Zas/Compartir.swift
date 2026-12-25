@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct Compartir: View {
-    @EnvironmentObject var z: Zas; @Environment(\.horizontalSizeClass) private var ancho; @State private var detalle: Equipo?, para: Equipo?
+    @EnvironmentObject var z: Zas; @Environment(\.horizontalSizeClass) private var ancho; @State private var detalle: Equipo?; @State private var para: Equipo?
     private var lista: [Equipo] { z.equipos.values.sorted { let a = z.confianza[$0.id] != nil, b = z.confianza[$1.id] != nil; return a != b ? a : $0.nombre.localizedCompare($1.nombre) == .orderedAscending } }
     var body: some View {
         ScrollView { VStack(alignment: .leading, spacing: 26) {

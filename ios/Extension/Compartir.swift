@@ -12,7 +12,11 @@ import UniformTypeIdentifiers
 }
 
 @MainActor final class Modelo: ObservableObject, Oyente {
-    @Published var cosas: [Fuente] = [], cargando = true, vistos: [Vecinos.Visto] = [], t: [String: Traspaso] = [:], pulso = 0
+    @Published var cosas: [Fuente] = []
+    @Published var cargando = true
+    @Published var vistos: [Vecinos.Visto] = []
+    @Published var t: [String: Traspaso] = [:]
+    @Published var pulso = 0
     let cerrar: () -> Void, nodo: Nodo, vecinos: Vecinos; private var reloj: Timer?
     init(cerrar: @escaping () -> Void) {
         self.cerrar = cerrar; let n = UIDevice.current.name; nodo = Nodo(yo: Llave(), tipo: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone") { n }; vecinos = Vecinos(mio: nodo.yo.id); nodo.oyente = self
