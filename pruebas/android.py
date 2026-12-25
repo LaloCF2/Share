@@ -37,7 +37,7 @@ adb("am start -a android.intent.action.VIEW -d 'zas://conectar?h=10.0.2.2&p=4890
 sh('adb push /tmp/envia/foto.png /sdcard/Pictures/foto.png'); adb('content call --uri content://media --method scan_volume --arg external_primary' if API >= 30 else 'am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/foto.png'); time.sleep(4)
 i = re.search(r'_id=(\d+)', adb('content query --uri content://media/external/images/media --projection _id'))
 if i:
-    q = adb(f'am start -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM content://media/external/images/media/{i[1]} --grant-read-uri-permission -n {PK}/.MainActivity')
+    q = adb(f'am start -a android.intent.action.SEND -d content://media/external/images/media/{i[1]} -t image/png --eu android.intent.extra.STREAM content://media/external/images/media/{i[1]} --grant-read-uri-permission -n {PK}/.MainActivity')
     if d(textContains='Toca a quién').wait(timeout=12):
         foto('bandeja'); toca('Compu de prueba'); time.sleep(4); f = '/tmp/recibe/foto.png'; ver('manda una foto desde el menú de compartir', os.path.exists(f) and md5(f) == md5('/tmp/envia/foto.png'), sh('tail -3 /tmp/compa.txt')); foto('enviado')
         d(description='Quitar todo').click()
@@ -45,7 +45,7 @@ if i:
         print('compartir:', q[-400:]); foto('sin-bandeja'); toca('Fotos'); time.sleep(4); foto('selector'); d(descriptionContains='hoto taken').click(); toca('A(dd|ñadir)' if False else 'Add', parte=True)
         ver('fotos elegidas', d(textContains='Toca a quién').wait(timeout=12)); foto('bandeja'); toca('Compu de prueba'); time.sleep(4); f = [x for x in os.listdir('/tmp/recibe') if x.endswith('.png')]; ver('manda una foto escogida', bool(f) and md5('/tmp/recibe/' + f[0]) == md5('/tmp/envia/foto.png'), f); d(description='Quitar todo').click()
 else: print('sin foto en la galería')
-toca('App'); time.sleep(2); foto('apps'); d(className='android.widget.EditText').set_text('Zas'); time.sleep(1); d(checkable=True).click(); toca('Agregar 1')
+toca('App'); time.sleep(2); foto('apps'); d(className='android.widget.EditText').set_text('Zas'); time.sleep(3); d(checkable=True).click(); toca('Agregar 1')
 ver('app en la bandeja', d(textContains='Zas.apk').wait(timeout=20)); toca('Compu de prueba'); time.sleep(6); f = '/tmp/recibe/Zas.apk'; ver('manda una app', os.path.exists(f) and md5(f) == md5('app/build/outputs/apk/release/app-release.apk'), sh('ls -la /tmp/recibe; tail -3 /tmp/compa.txt'))
 d(description='Quitar todo').click(); toca('Texto'); d(className='android.widget.EditText').set_text('https://lalocf-ports.xubi.org'); toca('Agregar'); toca('Compu de prueba'); time.sleep(3); ver('manda un enlace', 'lalocf-ports' in open('/tmp/compa.txt').read()); d(description='Quitar todo').click()
 
