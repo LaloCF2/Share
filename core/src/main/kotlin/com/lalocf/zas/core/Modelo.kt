@@ -66,6 +66,12 @@ class Traspaso(val x: String, val envia: Boolean, @Volatile var con: Persona, va
     @Volatile var pausaOtro = false; internal set
     val pausado get() = estado == Estado.PASANDO && (pausaMia || pausaOtro)
     @Volatile var encargo = false; internal set
+    /** Por dónde va: "wifi", "directa" o "bluetooth". */
+    @Volatile var via = ""; internal set
+    /** Se cortó y se está volviendo a conectar solo. */
+    @Volatile var cortado = false; internal set
+    @Volatile internal var mejorando = false
+    internal val uso = java.util.concurrent.Semaphore(1)
     val sabePausar get() = estado == Estado.PASANDO && (encargo || (canal?.version ?: 0) >= 2)
     private var marcaT = 0L; private var marcaN = 0L
     val fraccion get() = if (estado == Estado.LISTO) 1f else if (total == 0L) 0f else (hecho.toDouble() / total).toFloat().coerceIn(0f, 1f)

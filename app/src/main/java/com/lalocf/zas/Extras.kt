@@ -29,11 +29,13 @@ object Guardadito {
         o.objetos("conocidos").forEach { z.conocidos[it.s("i")!!] = (it.s("n") ?: "") to (it.s("k") ?: "") }
         z.espera.addAll(o.objetos("espera").map { p -> Pendiente(p.s("x")!!, p.s("i")!!, p.s("n") ?: "", p.s("k") ?: "", p.objetos("c").map { Item.de(it) to (it.s("r") ?: "") }) }.filter { p -> p.cosas.all { (i, r) -> r.isEmpty() || File(r).length() == i.s } })
         z.enlaces.addAll(o.objetos("enlaces").map { Enlace.de(it) }.filter { it.vivo })
+        o.objetos("vistos").forEach { Rastro.vistos[it.s("i")!!] = Visto(it.n("t"), (it["la"] as? Number)?.toDouble(), (it["lo"] as? Number)?.toDouble()) }
         o.objetos("nimbo").firstOrNull()?.let { z.nimbo = Nimbo(it.s("ip")!!, it.n("p").toInt(), it.s("i")!!, it.s("n") ?: "Nimbo", it.s("h"), it.s("f") ?: "") }
     } catch (_: Exception) {} }
     fun guardar(c: Context) {
         val z = Zas; val t = Json.texto(mapOf("conocidos" to z.conocidos.entries.toList().takeLast(60).map { mapOf("i" to it.key, "n" to it.value.first, "k" to it.value.second) },
             "espera" to z.espera.map { p -> mapOf("x" to p.x, "i" to p.id, "n" to p.nombre, "k" to p.tipo, "c" to p.cosas.map { (i, r) -> i.mapa() + ("r" to r) }) }, "enlaces" to z.enlaces.map { it.mapa() },
+            "vistos" to Rastro.vistos.entries.sortedByDescending { it.value.t }.take(60).map { (i, v) -> mapOf("i" to i, "t" to v.t, "la" to v.la, "lo" to v.lo) },
             "nimbo" to listOfNotNull(z.nimbo).map { mapOf("ip" to it.ip, "p" to it.puerto, "i" to it.id, "n" to it.nombre, "h" to it.huella, "f" to it.ficha) }))
         z.fondo.execute { synchronized(this) { try { val x = File(c.filesDir, "recuerdos.tmp"); x.writeText(t); x.renameTo(f(c)) } catch (_: Exception) {} } }
     }

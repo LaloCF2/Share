@@ -39,7 +39,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import com.lalocf.zas.*
 import com.lalocf.zas.core.*
 
-sealed class Hoja { data object Visible : Hoja(); data object Enlazar : Hoja(); data object Album : Hoja(); data object Nube : Hoja(); data object Escanear : Hoja(); data class Elegir(val para: Equipo?) : Hoja(); data class Aparato(val e: Equipo) : Hoja(); data class Escribir(val para: Equipo?) : Hoja(); data class Wifi(val para: Equipo?) : Hoja(); data class Apps(val para: Equipo?) : Hoja() }
+sealed class Hoja { data object Visible : Hoja(); data object Enlazar : Hoja(); data object Album : Hoja(); data object Nube : Hoja(); data object Escanear : Hoja(); data class Elegir(val para: Equipo?) : Hoja(); data class Aparato(val e: Equipo) : Hoja(); data object Aparatos : Hoja(); data class Ubicar(val e: Equipo) : Hoja(); data class Escribir(val para: Equipo?) : Hoja(); data class Wifi(val para: Equipo?) : Hoja(); data class Apps(val para: Equipo?) : Hoja() }
 
 @Composable fun Base(cerrar: () -> Unit, c: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(cerrar, sheetState = rememberModalBottomSheetState(true), shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 22.dp, end = 22.dp, bottom = 24.dp), content = c)
@@ -54,7 +54,7 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
     when (h) {
         null -> {}
         is Hoja.Escanear -> LaunchedEffect(Unit) { ir(null); escaner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false).setPrompt("Apunta al QR que sale en “Sin app” del otro aparato")) }
-        is Hoja.Elegir -> Base({ ir(null) }) { Text(if (h.para != null) "¿Qué le mandas a ${h.para.nombre}?" else "Agregar", Modifier.padding(bottom = 16.dp), style = MaterialTheme.typography.headlineSmall); Opciones(h.para, { ir(it) }) { ir(null) } }
+        is Hoja.Elegir -> Base({ ir(null) }) { Row(Modifier.padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) { Text(if (h.para != null) "¿Qué le mandas a ${h.para.nombre}?" else "Agregar", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall); if (h.para != null && h.para.tipo != "nube") IconButton({ ir(Hoja.Ubicar(h.para)) }) { Icon(Icons.Rounded.NearMe, "Ubicar a ${h.para.nombre}") } } Opciones(h.para, { ir(it) }) { ir(null) } }
         is Hoja.Album -> Base({ ir(null) }) {
             var n by remember { mutableStateOf("") }; Text("Álbum entre varios", style = MaterialTheme.typography.headlineSmall)
             Text("Todos escanean un QR, suben sus fotos y se llevan las de los demás. No necesitan la app; lo que suban se guarda también en tu teléfono.", Modifier.padding(top = 4.dp, bottom = 14.dp), color = cs.onSurfaceVariant)
@@ -93,10 +93,13 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
             for (v in Ven.entries) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).clickable { Zas.ajustes.ven = v; Zas.refrescar(); ir(null) }.padding(vertical = 12.dp, horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(Zas.ajustes.ven == v, null); Spacer(Modifier.width(16.dp)); Column { Text(v.titulo, style = MaterialTheme.typography.titleMedium); Text(v.detalle, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant) } }
         }
+        is Hoja.Aparatos -> HojaAparatos(ir)
+        is Hoja.Ubicar -> HojaUbicar(h.e, ir)
         is Hoja.Aparato -> Base({ ir(null) }) {
             val e = Zas.equipos[h.e.clave] ?: h.e; val conf = e.id in Zas.ajustes.confianza
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) { Vaso(e.id, e.tipo, -1f, false, false, Modifier.size(72.dp)); Column { Text(e.nombre, style = MaterialTheme.typography.headlineSmall); Text(listOf(when (e.tipo) { "iphone" -> "iPhone"; "ipad" -> "iPad"; "tablet" -> "Tablet"; "pc", "mac" -> "Computadora"; else -> "Android" }, if (e.porRed || e.porQr) "en el mismo Wi-Fi" else "cerca por Bluetooth").joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant) } }
             Spacer(Modifier.height(14.dp)); Interruptor("De confianza", "Lo que mande se acepta solo, sin preguntarte", conf) { Zas.ajustes.confiar(e.id, e.nombre, it) }
+            Renglon(null, "Ubicar", "Qué tan cerca está, hacerlo sonar y dónde lo viste") { ir(Hoja.Ubicar(e)) }
             Renglon(null, "Bloquear", "Deja de aparecer y no puede mandarte nada") { Zas.ajustes.bloquear(e.id, e.nombre, true); Zas.equipos.remove(e.clave); ir(null) }
             Spacer(Modifier.height(8.dp)); Grande("Mandarle algo", Modifier.fillMaxWidth()) { ir(Hoja.Elegir(e)) }
         }

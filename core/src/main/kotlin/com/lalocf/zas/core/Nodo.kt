@@ -21,12 +21,24 @@ class Entrante(val traspaso: Traspaso) {
     val pendiente get() = !respuesta.isDone
 }
 
+/** Un aparato de confianza nos está buscando: hay que sonar hasta que alguien lo calle. */
+class Timbre(val con: Persona) {
+    internal val fin = CompletableFuture<Unit>()
+    fun callar() { fin.complete(Unit) }
+    val sonando get() = !fin.isDone
+}
+
 interface Oyente {
     /** Devuelve true si se acepta sola (aparato de confianza), false si se rechaza sola, null si hay que preguntar. */
     fun decidir(id: String): Boolean?
     fun oferta(e: Entrante)
     fun ofertaTerminada(e: Entrante) {}
     fun traspaso(t: Traspaso)
+    /** Alguien que está en esta red y dijo su nombre. */
+    fun conocido(p: Persona, ip: String, puerto: Int) {}
+    /** Devuelve true si se va a sonar. */
+    fun suena(t: Timbre): Boolean = false
+    fun callo(t: Timbre) {}
 }
 
 /** El motor: recibe y manda. No sabe nada de Android ni de pantallas. */
@@ -37,6 +49,8 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
     private val hilos = Executors.newCachedThreadPool { r -> Thread(r, "zas").apply { isDaemon = true } }
     private val aceptadas = ConcurrentHashMap<String, Traspaso>()
     private val puentes = ConcurrentHashMap<String, CompletableFuture<Canal>>()
+    /** Dice si una dirección propia es la de la red directa, para saber por dónde va cada envío. */
+    var esDirecta: (String) -> Boolean = { false }
 
     fun encender() {
         if (servidor != null) return
@@ -52,33 +66,44 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
 
     private fun preparar(s: Socket) { s.tcpNoDelay = true; s.soTimeout = 15_000; try { s.sendBufferSize = 4 shl 20 } catch (_: Exception) {} }
 
+    /** Lo que entra por un camino que no es la red (Bluetooth). */
+    fun entrar(s: Tubo) { hilos.execute { atender(s) } }
+
     private fun atender(s: Socket) {
         try {
             preparar(s); val e = BufferedInputStream(s.getInputStream(), 128 * 1024)
             val m = ByteArray(4); DataInputStream(e).readFully(m)
-            if (!m.contentEquals(Canal.MAGIA)) { s.use { web.atender(it, m, e) }; return }
-            val c = Canal.servidor(s, e, yo); val h = saludar(c, null)
-            val p = h.s("tok")?.let { puentes.remove(it) }
-            if (p != null) { if (!p.complete(c)) c.cerrar(); return }
+            if (!m.contentEquals(Canal.MAGIA)) { if (s is Tubo) s.close() else s.use { web.atender(it, m, e) }; return }
+            val c = Canal.servidor(s, e, yo); if (s !is Tubo && esDirecta(s.localAddress?.hostAddress ?: "")) c.via = "directa"; val h = saludar(c, null); presentar(c, h)
+            h.s("tok")?.let { k -> val p = puentes.remove(k); if (p == null || !p.complete(c)) c.cerrar(); return }
             recibir(c, h, null)
         } catch (_: Exception) { try { s.close() } catch (_: IOException) {} }
     }
 
     private fun saludar(c: Canal, tok: String?): Map<String, Any?> {
-        c.json("t" to "hola", "v" to 2, "n" to nombre(), "k" to tipo, "tok" to tok)
+        c.json("t" to "hola", "v" to 3, "n" to nombre(), "k" to tipo, "tok" to tok, "p" to puerto)
         val h = c.leerJson(); if (h.s("t") != "hola") throw IOException("no saludó"); c.version = h.n("v").toInt(); return h
     }
     private fun persona(c: Canal, h: Map<String, Any?>) = Persona(c.idOtro, (h.s("n") ?: "").filter { it >= ' ' }.trim().take(40).ifEmpty { "Sin nombre" }, h.s("k") ?: "otro")
+
+    /** Con que uno de los dos encuentre al otro basta: el saludo dice dónde contestar. */
+    private fun presentar(c: Canal, h: Map<String, Any?>) {
+        val ip = (c.socket.remoteSocketAddress as? InetSocketAddress)?.address?.hostAddress ?: return; val p = h.n("p").toInt()
+        if (c.via == "wifi" && p in 1..65535 && ':' !in ip) oyente.conocido(persona(c, h), ip, p)
+    }
 
     // ------------------------------------------------------------ conectar
 
     private fun marcar(ips: List<String>, puerto: Int, fabrica: SocketFactory?, espera: Int): Socket {
         // Se prueban todas las direcciones a la vez y gana la primera que conteste
-        val gana = CompletableFuture<Socket>(); val faltan = java.util.concurrent.atomic.AtomicInteger(ips.size)
-        if (ips.isEmpty()) throw IOException("sin dirección")
-        for (ip in ips) hilos.execute {
+        // y se insiste: un teléfono con el Wi-Fi dormido, o que apenas abre la app, puede no contestar a la primera
+        val gana = CompletableFuture<Socket>(); val veces = 1 + (espera - 1) / 1200; val faltan = java.util.concurrent.atomic.AtomicInteger(ips.size * veces)
+        if (ips.isEmpty() || puerto !in 1..65535) throw IOException("sin dirección")
+        for (ip in ips) for (k in 0 until veces) hilos.execute {
+            if (k > 0) try { gana.get(k * 1200L, TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+            if (gana.isDone) return@execute
             val s = fabrica?.createSocket() ?: Socket()
-            try { s.receiveBufferSize = 4 shl 20; s.connect(InetSocketAddress(ip, puerto), espera); if (!gana.complete(s)) s.close() }
+            try { s.receiveBufferSize = 4 shl 20; s.connect(InetSocketAddress(ip, puerto), espera - k * 1200); if (!gana.complete(s)) s.close() }
             catch (e: Exception) { try { s.close() } catch (_: IOException) {}; if (faltan.decrementAndGet() == 0) gana.completeExceptionally(IOException("no contesta")) }
         }
         return try { gana.get(espera + 500L, TimeUnit.MILLISECONDS) } catch (e: Exception) { gana.cancel(false); throw IOException("no contesta") }
@@ -86,11 +111,11 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
 
     fun alcanza(ips: List<String>, puerto: Int, fabrica: SocketFactory? = null) = try { marcar(ips, puerto, fabrica, 1500).close(); true } catch (_: IOException) { false }
 
-    private fun conectar(ips: List<String>, puerto: Int, id: String?, fabrica: SocketFactory?): Canal {
+    private fun conectar(ips: List<String>, puerto: Int, id: String?, fabrica: SocketFactory?, espera: Int = 4000): Canal {
         // Dos redes distintas pueden repetir la misma dirección: si contesta otro aparato, se prueban las que faltan
         val faltan = ips.distinct().toMutableList(); var ultimo = IOException("no contesta")
         while (faltan.isNotEmpty()) {
-            val s = marcar(faltan, puerto, fabrica, 4000); val ip = (s.remoteSocketAddress as InetSocketAddress).address.hostAddress
+            val s = marcar(faltan, puerto, fabrica, espera); val ip = (s.remoteSocketAddress as InetSocketAddress).address.hostAddress
             try { preparar(s); val c = Canal.cliente(s, yo); if (id != null && c.idOtro != id) throw IOException("no es el aparato que se buscaba"); return c }
             catch (e: IOException) { s.close(); ultimo = e; if (!faltan.removeAll { it == ip }) break }
         }
@@ -100,7 +125,48 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
     /** Pregunta quién es (para el QR). */
     fun conocer(ips: List<String>, puerto: Int, id: String?): Persona {
         val c = conectar(ips, puerto, id, null)
-        try { return persona(c, saludar(c, null)) } finally { c.cerrar() }
+        try { val h = saludar(c, null); return persona(c, h) } finally { c.cerrar() }
+    }
+
+    /** Toca la puerta de cada dirección de esta red. Sirve cuando el Wi-Fi no deja pasar los anuncios. */
+    fun barrer(mia: String, hallado: (Persona, String, Int) -> Unit) {
+        val base = mia.substringBeforeLast('.', "").ifEmpty { return }; val p = Executors.newFixedThreadPool(48) { r -> Thread(r, "zas-barre").apply { isDaemon = true } }
+        for (i in 1..254) { val ip = "$base.$i"; if (ip != mia) p.execute { val hay = try { Socket().use { it.connect(InetSocketAddress(ip, 48900), 700) }; true } catch (_: IOException) { false }
+            if (hay) try { hallado(conocer(listOf(ip), 48900, null), ip, 48900) } catch (_: IOException) {} } }
+        p.shutdown(); try { p.awaitTermination(12, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
+    }
+
+    /** Nos pidieron por Bluetooth que llamáramos nosotros: quizá de este lado sí se alcanza. */
+    fun regresar(ips: List<String>, puerto: Int, id: String, tok: String) { val c = conectar(ips, puerto, id, null, 6000); recibir(c, saludar(c, tok), null) }
+
+    /** Llama por un camino que no es la red. */
+    fun porTubo(s: Tubo, id: String?): Canal {
+        try { preparar(s); val c = Canal.cliente(s, yo); if (id != null && c.idOtro != id) throw IOException("no es el aparato que se buscaba"); saludar(c, null); return c } catch (e: IOException) { s.close(); throw e }
+    }
+
+    // ------------------------------------------------------------ sonar
+
+    /** Hace sonar al otro. [cambio] recibe: sonando, no (no nos tiene confianza), viejo, listo (lo callaron), fallo. Devuelve cómo pararlo. */
+    fun sonar(llamar: () -> Canal, cambio: (String) -> Unit): () -> Unit {
+        var c: Canal? = null; var alto = false
+        hilos.execute {
+            try {
+                val k = llamar(); c = k; if (alto) { k.cerrar(); return@execute }
+                if (k.version < 3) { k.cerrar(); cambio("viejo"); return@execute }
+                k.json("t" to "suena"); k.socket.soTimeout = 20_000
+                if (k.leerJson().s("t") != "si") { k.cerrar(); cambio("no"); return@execute }
+                cambio("sonando"); k.socket.soTimeout = 75_000; while (k.leerJson().s("t") != "calla") {}
+                k.cerrar(); cambio("listo")
+            } catch (e: Exception) { c?.cerrar(); cambio(if (alto) "listo" else "fallo") }
+        }
+        return { alto = true; hilos.execute { c?.let { try { it.json("t" to "calla") } catch (_: IOException) {}; Thread.sleep(150); it.cerrar() } } }
+    }
+    private fun timbrar(c: Canal, quien: Persona) {
+        val t = Timbre(quien); if (!oyente.suena(t)) { c.json("t" to "no"); Thread.sleep(100); c.cerrar(); return }
+        c.json("t" to "si"); c.socket.soTimeout = 0
+        hilos.execute { try { while (c.leerJson().s("t") != "calla") {} } catch (_: IOException) {}; t.callar() }
+        try { t.fin.get(60, TimeUnit.SECONDS) } catch (_: Exception) { t.callar() }
+        oyente.callo(t); try { c.json("t" to "calla") } catch (_: IOException) {}; Thread.sleep(150); c.cerrar()
     }
 
     // ------------------------------------------------------------ mandar
@@ -111,26 +177,30 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
         hilos.execute {
             var intentos = 0
             while (true) try {
-                val c = llamar(t); t.canal = c
+                val c = llamar(t); t.canal = c; t.via = c.via; t.cortado = false
                 if (t.cancelado) { c.cerrar(); throw Alto(false) }
                 mandar(c, t, fuentes); break
             } catch (e: Exception) {
                 t.canal?.cerrar()
                 val i = e as? IOException ?: IOException(e.message ?: e.toString())
-                val seguir = t.estado == Estado.PASANDO && !t.cancelado && i !is Alto && i !is FuenteRota && intentos++ < 5
-                if (seguir) { t.velocidad = 0; oyente.traspaso(t); Thread.sleep(700L * intentos); continue }
+                val seguir = t.estado == Estado.PASANDO && !t.cancelado && i !is Alto && i !is FuenteRota && (t.mejorando || intentos++ < 5)
+                if (seguir) { t.velocidad = 0; t.cortado = true; oyente.traspaso(t); if (t.mejorando) t.mejorando = false else Thread.sleep(700L * intentos); continue }
                 terminar(t, i); break
             }
         }
         return t
     }
+    /** Ya se puede ir por un camino más rápido: se cuelga y el mismo envío vuelve a llamar, sin perder lo que lleva. */
+    fun mejorar(t: Traspaso) { if (t.estado == Estado.PASANDO && !t.cancelado && !t.pausado) { t.mejorando = true; t.canal?.cerrar() } }
     class FuenteRota(m: String) : IOException(m)
     class Rechazo(val por: String) : IOException(por)
 
-    fun directo(ips: List<String>, puerto: Int, id: String?, fabrica: SocketFactory? = null): (Traspaso) -> Canal = { t ->
-        val c = conectar(ips, puerto, id, fabrica); val h = try { saludar(c, null) } catch (e: IOException) { c.cerrar(); throw e }
-        t.con = persona(c, h); c
+    fun directo(ips: List<String>, puerto: Int, id: String?, fabrica: SocketFactory? = null, espera: Int = 4000): (Traspaso) -> Canal = { t ->
+        val c = conectar(ips, puerto, id, fabrica, espera); val h = try { saludar(c, null) } catch (e: IOException) { c.cerrar(); throw e }
+        t.con = persona(c, h); presentar(c, h); c
     }
+    /** Conecta y saluda, sin un envío de por medio. */
+    fun abrir(ips: List<String>, puerto: Int, id: String?, espera: Int = 4000): Canal { val c = conectar(ips, puerto, id, null, espera); try { saludar(c, null) } catch (e: IOException) { c.cerrar(); throw e }; return c }
 
     /** Prepara un token para que el otro aparato nos llame de regreso (cuando nosotros pusimos la red). */
     fun esperarLlamada(tok: String): CompletableFuture<Canal> = CompletableFuture<Canal>().also { puentes[tok] = it }
@@ -152,7 +222,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
         t.pausaOtro = false; if (t.pausaMia && c.version >= 2) c.json("t" to "pausa")
         hilos.execute { try { while (true) { val m = c.leerJson(); if (m.s("t") == "listo") { fin.complete(true); break }; pausas(t, m.s("t")) } } catch (e: IOException) { fin.completeExceptionally(e); c.cerrar() } }
         try {
-            val b = ByteArray(Canal.BLOQUE + 1)
+            val b = ByteArray(c.bloque + 1)
             for ((i, f) in fuentes.withIndex()) {
                 val it = f.item; if (it.enOferta) continue
                 var p = (desde.getOrNull(i) ?: 0L).coerceIn(0, it.s); if (p == it.s && it.s > 0) continue
@@ -160,7 +230,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
                 val e = try { f.abrir(p) } catch (e: Exception) { c.json("t" to "alto"); throw FuenteRota("No se pudo leer ${it.n.substringAfterLast('/')}") }
                 e.use { en ->
                     while (p < it.s) {
-                        esperarPausa(c, t); var n = 0; val quiero = minOf(Canal.BLOQUE.toLong(), it.s - p).toInt()
+                        esperarPausa(c, t); var n = 0; val quiero = minOf(c.bloque.toLong(), it.s - p).toInt()
                         while (n < quiero) { val k = try { en.read(b, 1 + n, quiero - n) } catch (x: IOException) { -1 }; if (k <= 0) break; n += k }
                         if (n < quiero) { c.json("t" to "alto"); throw FuenteRota("${it.n.substringAfterLast('/')} cambió mientras se mandaba") }
                         c.mandar('D', b, n); p += n; t.hecho += n; t.medir()
@@ -239,7 +309,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
     fun unirse(ip: String, puerto: Int, id: String, tok: String, bytes: Long, fabrica: SocketFactory?) {
         var c: Canal? = null
         for (i in 1..5) try { c = conectar(listOf(ip), puerto, id, fabrica); break } catch (e: IOException) { if (i == 5) throw e; Thread.sleep(700) }
-        recibir(c!!, saludar(c, tok), bytes)
+        c!!.via = "directa"; recibir(c, saludar(c, tok), bytes)
     }
 
     private val pases = ConcurrentHashMap<String, Long>()
@@ -247,16 +317,19 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
     fun darPase(id: String, bytes: Long) { pases[id] = bytes }
 
     private fun recibir(c: Canal, h: Map<String, Any?>, pase: Long?) {
-        var t: Traspaso? = null; var ent: Entrante? = null
+        var t: Traspaso? = null; var ent: Entrante? = null; var mio = false
+        fun soltar() { if (mio) { mio = false; t?.uso?.release() } }
         try {
             c.socket.soTimeout = 60_000
-            val o = c.leerJson(); if (o.s("t") != "oferta") throw IOException("no ofreció nada")
+            val o = c.leerJson(); if (o.s("t") == "suena") { timbrar(c, persona(c, h)); return }; if (o.s("t") != "oferta") throw IOException("no ofreció nada")
             val items = o.objetos("items").map { Item.de(it) }
             if (items.isEmpty() || items.size > 20_000) throw IOException("oferta inválida")
             val quien = persona(c, h); val clave = quien.id + (o.s("x") ?: "")
             val previo = aceptadas[clave]?.takeIf { it.items == items && !it.cancelado }
             val tr = previo ?: Traspaso(o.s("x") ?: codigo(8), false, quien, items, o.s("mini")?.takeIf { it.length < 60_000 })
-            t = tr; tr.canal = c; tr.pin = c.pin
+            t = tr; val antes = tr.canal; tr.canal = c; tr.pin = c.pin; tr.via = c.via
+            // Si volvió por otro camino, el anterior tiene que soltar el archivo antes de seguir
+            if (antes != null && antes !== c) antes.cerrar(); if (!tr.uso.tryAcquire(10, TimeUnit.SECONDS)) throw IOException("ocupado"); mio = true; tr.cortado = false
             val conPase = (pase ?: pases.remove(quien.id)) == tr.total
             val sola = if (previo != null || conPase) true else oyente.decidir(quien.id)
             if (sola == false) { c.json("t" to "no", "por" to "rechazo"); c.cerrar(); return }
@@ -300,13 +373,19 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
             c.socket.soTimeout = 3000; try { c.leer() } catch (_: IOException) {}
             c.cerrar()
         } catch (e: Exception) {
-            c.cerrar(); val tr = t
+            c.cerrar(); soltar(); val tr = t
+            // Un corte a medio camino se perdona unos segundos: el que manda vuelve a llamar solo
+            if (tr != null && tr.estado == Estado.PASANDO && tr.canal === c && e is IOException && e !is Alto && !tr.cancelado && e.message?.contains("ENOSPC") != true) {
+                tr.velocidad = 0; tr.cortado = true; oyente.traspaso(tr)
+                for (i in 0 until 75) { if (tr.canal !== c || tr.estado != Estado.PASANDO) return; if (tr.cancelado) { terminar(tr, Alto(false)); return }; Thread.sleep(200) }
+                if (tr.canal !== c || tr.estado != Estado.PASANDO) return; tr.cortado = false
+            }
             if (tr != null && tr.estado != Estado.LISTO && tr.canal === c) {
                 if (tr.inicio == 0L) { tr.estado = Estado.CANCELADO; tr.error = "${tr.con.nombre} lo canceló"; if (e.message == "espacio") { tr.estado = Estado.ERROR; tr.error = "No hay espacio: hacen falta ${peso(tr.total)}"; oyente.traspaso(tr) } }
                 else if (e.message?.contains("ENOSPC") == true) { terminar(tr, IOException()); tr.error = "Se acabó el espacio"; oyente.traspaso(tr) }
                 else terminar(tr, e as? IOException ?: IOException(e.message))
             }
-        } finally { ent?.let { oyente.ofertaTerminada(it) } }
+        } finally { soltar(); ent?.let { oyente.ofertaTerminada(it) } }
     }
 
     internal fun avisar(t: Traspaso) = oyente.traspaso(t)

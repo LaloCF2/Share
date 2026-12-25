@@ -21,7 +21,7 @@ object Ble {
 /** Una plática por Bluetooth con otro aparato, paso por paso. No se usa en el hilo de la pantalla. */
 @SuppressLint("MissingPermission")
 @Suppress("DEPRECATION")
-class EnlaceBle(c: Context, d: BluetoothDevice) : Closeable {
+class EnlaceBle(c: Context, private val d: BluetoothDevice) : Closeable {
     private val ev = LinkedBlockingQueue<Pair<String, Any?>>()
     private val g: BluetoothGatt = d.connectGatt(c, false, object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, st: Int, n: Int) { android.util.Log.i("Zas", "gatt estado=$st nuevo=$n"); ev.add((if (n == BluetoothProfile.STATE_CONNECTED && st == 0) "con" else "fuera") to st) }
@@ -51,6 +51,15 @@ class EnlaceBle(c: Context, d: BluetoothDevice) : Closeable {
     fun escribir(t: String) {
         val ch = sv.getCharacteristic(Ble.BUZON) ?: throw IOException("no es Zas"); ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT; ch.value = t.toByteArray()
         if (!g.writeCharacteristic(ch)) throw IOException("no se pudo escribir"); if (esperar("esc", 10) != 0) throw IOException("no se pudo escribir")
+    }
+    /** Abre un tubo de datos con el otro: así se puede mandar aunque no haya Wi-Fi. Al cerrarlo se cierra también esta plática. */
+    fun tubo(psm: Int): Tubo {
+        if (android.os.Build.VERSION.SDK_INT < 29) throw IOException("este Android no sabe mandar por Bluetooth")
+        g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+        try { g.setPreferredPhy(BluetoothDevice.PHY_LE_2M_MASK, BluetoothDevice.PHY_LE_2M_MASK, BluetoothDevice.PHY_OPTION_NO_PREFERRED) } catch (_: Exception) {}
+        val s = d.createInsecureL2capChannel(psm); val reloj = Zas.fondo.submit { try { Thread.sleep(12_000); s.close() } catch (_: Exception) {} }
+        try { s.connect() } catch (e: IOException) { try { s.close() } catch (_: IOException) {}; throw IOException("no abrió el tubo de Bluetooth: ${e.message}") } finally { reloj.cancel(true) }
+        return Tubo(s.inputStream, s.outputStream) { try { s.close() } catch (_: IOException) {}; close() }
     }
     override fun close() { try { g.disconnect() } catch (_: Exception) {}; try { g.close() } catch (_: Exception) {} }
 

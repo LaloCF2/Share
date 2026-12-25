@@ -96,6 +96,10 @@ class Canal private constructor(
     @Volatile var cerrado = false; private set
     /** Qué versión del idioma habla el otro. La 2 sabe pausar. */
     @Volatile var version = 1
+    /** Por dónde va: "wifi", "directa" (la red que arma un Android) o "bluetooth". */
+    @Volatile var via = if (socket is Tubo) "bluetooth" else "wifi"
+    /** Por Bluetooth los bloques son chicos para que el avance y la pausa respondan. */
+    val bloque = if (socket is Tubo) 8 * 1024 else BLOQUE
 
     private fun iv(n: Long) = GCMParameterSpec(128, ByteArray(12).also { for (i in 0..7) it[4 + i] = (n ushr (56 - 8 * i)).toByte() })
 

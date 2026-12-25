@@ -86,6 +86,9 @@ class Radio(private val c: Context) {
     private val man = c.getSystemService(BluetoothManager::class.java); private val ad get() = man?.adapter
     /** Lo que se le contesta a cada aparato cuando lee [RED]. */
     val respuestas = ConcurrentHashMap<String, String>()
+    /** La puerta por la que otros mandan por Bluetooth. 0: este teléfono no puede. */
+    @Volatile var psm = 0; private set
+    private var puerta: BluetoothServerSocket? = null
     private var servidor: BluetoothGattServer? = null; private var anuncia: AdvertiseCallback? = null; private var escucha: ScanCallback? = null
     private val largos = ConcurrentHashMap<String, java.io.ByteArrayOutputStream>()
     private val fichas = Executors.newSingleThreadExecutor()
@@ -96,15 +99,26 @@ class Radio(private val c: Context) {
     private var eraSuave = false
     @Synchronized fun poner(anunciar: Boolean, buscar: Boolean, suave: Boolean = false) {
         cambioFicha()
-        val a = ad; if (a == null || !bluetoothPermitido(c) || !a.isEnabled) { anuncia = null; escucha = null; servidor = null; return }
+        val a = ad; if (a == null || !bluetoothPermitido(c) || !a.isEnabled) { anuncia = null; escucha = null; servidor = null; cerrarPuerta(); return }
         try {
-            if (anunciar && anuncia == null) { abrirServidor(); anunciar(a) }
-            if (!anunciar && anuncia != null) { a.bluetoothLeAdvertiser?.stopAdvertising(anuncia); anuncia = null; servidor?.close(); servidor = null }
+            if (anunciar && anuncia == null) { abrirPuerta(a); abrirServidor(); anunciar(a) }
+            if (!anunciar && anuncia != null) { a.bluetoothLeAdvertiser?.stopAdvertising(anuncia); anuncia = null; servidor?.close(); servidor = null; cerrarPuerta() }
             if (escucha != null && eraSuave != suave) { a.bluetoothLeScanner?.stopScan(escucha); escucha = null }
             if (buscar && escucha == null) { eraSuave = suave; escuchar(a) }
             if (!buscar && escucha != null) { a.bluetoothLeScanner?.stopScan(escucha); escucha = null }
         } catch (_: Exception) {}
     }
+
+    private fun abrirPuerta(a: BluetoothAdapter) {
+        if (Build.VERSION.SDK_INT < 29 || puerta != null) return
+        val s = try { a.listenUsingInsecureL2capChannel() } catch (e: Exception) { Zas.anota("sin puerta de Bluetooth: ${e.message}"); return }
+        puerta = s; psm = s.psm
+        kotlin.concurrent.thread(name = "zas-ble", isDaemon = true) {
+            while (puerta === s) try { val k = s.accept(); Zas.nodo.entrar(Tubo(k.inputStream, k.outputStream) { try { k.close() } catch (_: IOException) {} }) } catch (_: IOException) { break }
+            if (puerta === s) cerrarPuerta()
+        }
+    }
+    private fun cerrarPuerta() { val s = puerta; puerta = null; psm = 0; try { s?.close() } catch (_: IOException) {} }
 
     private fun anunciar(a: BluetoothAdapter) {
         val l = a.bluetoothLeAdvertiser ?: return
@@ -120,6 +134,7 @@ class Radio(private val c: Context) {
         val s = man.openGattServer(c, object : BluetoothGattServerCallback() {
             override fun onConnectionStateChange(d: BluetoothDevice, st: Int, n: Int) { if (n == BluetoothProfile.STATE_DISCONNECTED) largos.remove(d.address) }
             override fun onCharacteristicReadRequest(d: BluetoothDevice, req: Int, off: Int, ch: BluetoothGattCharacteristic) {
+                if (off == 0 && ch.uuid == FICHA) cambioFicha()
                 val v = when (ch.uuid) { FICHA -> ficha; RED -> (respuestas[d.address] ?: "{}").toByteArray(); else -> ByteArray(0) }
                 servidor?.sendResponse(d, req, BluetoothGatt.GATT_SUCCESS, off, if (off >= v.size) ByteArray(0) else v.copyOfRange(off, v.size))
             }
@@ -142,10 +157,11 @@ class Radio(private val c: Context) {
         val cb = object : ScanCallback() {
             override fun onScanResult(t: Int, r: ScanResult) {
                 val d = r.device; val ya = conocidos[d.address]
-                if (ya != null) { Zas.vi(Equipo(ya, "", "", ble = d)); return }
+                if (ya != null) { Zas.senal(ya, r.rssi); Zas.vi(Equipo(ya, "", "", ble = d)); return }
                 // El anuncio trae el principio del id (Android en los datos, iPhone en el nombre); si ya se conoce por Wi-Fi no hace falta conectarse
                 val corto = r.scanRecord?.getServiceData(ParcelUuid(SERVICIO))?.takeIf { it.size == 6 }?.let(::hex)
                     ?: r.scanRecord?.deviceName?.takeIf { it.length == 8 }?.let { try { hex(android.util.Base64.decode(it, android.util.Base64.URL_SAFE)) } catch (_: Exception) { null } }
+                corto?.let { Zas.senal(it, r.rssi) }
                 val e = corto?.let { Zas.equipos[it] }; if (e != null && e.id.length == 16 && e.nombre.isNotEmpty()) { conocidos[d.address] = e.id; Zas.vi(e.copy(ble = d, porRed = false)); return }
                 val n = System.currentTimeMillis(); if (n - (intentos[d.address] ?: 0) < 6000) return; intentos[d.address] = n
                 fichas.execute { try { EnlaceBle(c, d).use { b -> val f = b.leerFicha(); val id = f.s("i") ?: return@execute; if (id.length != 16) return@execute; conocidos[d.address] = id

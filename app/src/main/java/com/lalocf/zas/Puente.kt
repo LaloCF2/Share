@@ -29,7 +29,7 @@ object Puente {
     class Red(val ssid: String, val clave: String, val ip: String, val banda: String)
     class Union(val fabrica: SocketFactory?, val soltar: () -> Unit)
 
-    private var red: Red? = null; private var reserva: WifiManager.LocalOnlyHotspotReservation? = null
+    @Volatile private var red: Red? = null; private var reserva: WifiManager.LocalOnlyHotspotReservation? = null
     private var canal: WifiP2pManager.Channel? = null; private var turno = 0
 
     private fun p2p(c: Context): Pair<WifiP2pManager, WifiP2pManager.Channel>? {
@@ -37,6 +37,13 @@ object Puente {
         val k = canal ?: m.initialize(c, c.mainLooper) { canal = null } ?: return null; canal = k; return m to k
     }
     private fun azar(n: Int) = String(CharArray(n) { "abcdefghjkmnpqrstuvwxyz23456789"[Llave.azar.nextInt(31)] })
+    /** La red dice de quién es, para que nadie se asuste con un nombre raro: DIRECT-Zs-Galaxy-de-Lalo-x7. */
+    private fun nombreRed(): String {
+        val n = java.text.Normalizer.normalize(Zas.ajustes.nombre, java.text.Normalizer.Form.NFD).filter { it.code < 128 }.map { if (it.isLetterOrDigit()) it else '-' }.joinToString("").replace(Regex("-+"), "-").trim('-').take(18)
+        return "DIRECT-Zs-" + (if (n.isEmpty()) "" else "$n-") + azar(2)
+    }
+    /** ¿Esta dirección es de la red que armamos nosotros? */
+    fun esMia(ip: String) = red?.ip == ip
     private fun ipDe(i: String?) = try { java.net.NetworkInterface.getByName(i)?.inetAddresses?.toList()?.filterIsInstance<java.net.Inet4Address>()?.firstOrNull()?.hostAddress } catch (_: Exception) { null }
 
     @Synchronized fun crear(c: Context): Red {
@@ -51,7 +58,7 @@ object Puente {
 
     private fun grupo(c: Context, banda: Int): Red? {
         if (Build.VERSION.SDK_INT < 29) return null
-        val (m, k) = p2p(c) ?: return null; val s = "DIRECT-Zs-" + azar(5); val p = azar(10)
+        val (m, k) = p2p(c) ?: return null; val s = nombreRed(); val p = azar(10)
         fun hacer(f: (WifiP2pManager.ActionListener) -> Unit): Boolean { val r = CompletableFuture<Boolean>(); f(object : WifiP2pManager.ActionListener { override fun onSuccess() { r.complete(true) }; override fun onFailure(e: Int) { r.complete(false) } }); return try { r.get(6, TimeUnit.SECONDS) } catch (_: Exception) { false } }
         try {
             val cfg = WifiP2pConfig.Builder().setNetworkName(s).setPassphrase(p).setGroupOperatingBand(banda).build()

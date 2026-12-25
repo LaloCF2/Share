@@ -11,6 +11,10 @@ class Aparato(val nom: String, val dir: File, var regla: (String) -> Boolean? = 
     override fun decidir(id: String) = regla(id)
     override fun oferta(e: Entrante) { llegan.add(e) }
     override fun traspaso(t: Traspaso) { if (t !in ts) ts.add(t); estados.add(t.estado) }
+    @Volatile var timbra = false; val timbres = LinkedBlockingQueue<Timbre>(); val callados = LinkedBlockingQueue<Timbre>(); val conoce = CopyOnWriteArrayList<Pair<String, Int>>()
+    override fun suena(t: Timbre): Boolean { if (timbra) timbres.add(t); return timbra }
+    override fun callo(t: Timbre) { callados.add(t) }
+    override fun conocido(p: Persona, ip: String, puerto: Int) { conoce.add(p.id to puerto) }
     fun recibidos() = ts.filter { !it.envia }
 }
 fun Traspaso.espera(s: Int = 20): Traspaso { val f = System.nanoTime() + s * 1_000_000_000L; while (estado.vivo && System.nanoTime() < f) Thread.sleep(20); return this }
@@ -125,5 +129,35 @@ fun main() {
             val b2 = r.toByteArray(); x.sendResponseHeaders(cod, if (b2.isEmpty()) -1 else b2.size.toLong()); x.responseBody.use { it.write(b2) } }; h.start()
         val es = Enlaces("v", "$bs/api"); var e: Enlace? = null; val te = a.n.encargo(Persona("enlace", "Enlace", "enlace"), listOf(FuenteArchivo(gr).item), null) { e = es.crear(listOf(FuenteArchivo(gr)), "x", Enlaces.Limite(5, "hola1", null), it) }.espera()
         ver("enlace: en pedazos y reintenta", te.estado == Estado.LISTO && (1..4).map { subido[it]!! }.reduce { p, q -> p + q }.contentEquals(gr.readBytes()) && te.hecho == te.total, "${te.causa} $vistos"); ver("enlace: contraseña y caducidad", e?.url == "https://storage.to/abc" && vistos.containsAll(listOf("POST /api/file/abc/password", "POST /api/file/abc/expiry"))); es.borrar(e!!); ver("enlace: se borra", vistos.last() == "DELETE /api/file/abc"); h.stop(0) }
+    // Lo de la 0.3.0: Bluetooth, llamada de regreso, puerta tardada y timbre
+    run {
+        fun par(freno: Int): Pair<Tubo, Tubo> { val ss = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")); val x = Socket("127.0.0.1", ss.localPort); val y = ss.accept(); ss.close()
+            fun t(k: Socket): Tubo { val o = k.getOutputStream(); val sal = object : java.io.OutputStream() { override fun write(b: Int) { o.write(b) }; override fun write(b: ByteArray, i: Int, n: Int) { o.write(b, i, n); if (freno > 0) Thread.sleep(maxOf(1L, n * 1000L / freno)) } }; return Tubo(k.getInputStream(), sal) { k.close() } }
+            return t(x) to t(y) }
+        val chico = arch("bt.bin", 300_000)
+        val p1 = par(400_000); b.n.entrar(p1.second); var q = a.n.enviar(nadie, listOf(FuenteArchivo(chico), FuenteTexto(Item("Hola", 0, "", 0, "texto", "por bt"))), null) { a.n.porTubo(p1.first, b.n.yo.id) }.espera()
+        ver("bluetooth: llega idéntico", q.estado == Estado.LISTO && q.via == "bluetooth" && b.recibidos().last().via == "bluetooth" && iguales(chico, File(b.dir, "bt.bin")), q.causa)
+        val p2 = par(0); b.n.entrar(p2.second); ver("bluetooth: no acepta a otro", try { a.n.porTubo(p2.first, "0".repeat(16)); false } catch (e: java.io.IOException) { true })
+        val p3 = par(0); b.n.entrar(p3.second); p3.first.outputStream.write("GET / HTTP/1.1\r\n\r\n".toByteArray()); p3.first.soTimeout = 3000; ver("bluetooth: no da páginas", p3.first.inputStream.read() == -1)
+        // Empieza lento por Bluetooth y a la mitad aparece el Wi-Fi
+        val medio = arch("mejora.bin", 3_000_000); var vez = 0; val p4 = par(500_000); b.n.entrar(p4.second)
+        q = a.n.enviar(nadie, listOf(FuenteArchivo(medio)), null) { t -> if (vez++ == 0) a.n.porTubo(p4.first, null) else a.n.directo(L, b.n.puerto, b.n.yo.id)(t) }
+        val lim = System.nanoTime() + 8_000_000_000; while (q.hecho < 600_000 && System.nanoTime() < lim) Thread.sleep(20); val antes = q.hecho; a.n.mejorar(q); q.espera()
+        ver("cambia de Bluetooth a Wi-Fi sin perder nada", q.estado == Estado.LISTO && antes in 600_000..2_500_000 && q.via == "wifi" && vez == 2 && iguales(medio, File(b.dir, "mejora.bin")) && b.recibidos().last().let { it.estado == Estado.LISTO && !it.cortado }, "$antes ${q.via} $vez ${q.causa}")
+        // El otro no contesta a la primera: su puerta abre tarde
+        val libre = ServerSocket(0).use { it.localPort }; Thread { Thread.sleep(1500); val ss = ServerSocket(libre); val k = ss.accept(); val d = Socket("127.0.0.1", b.n.puerto); Thread { try { k.getInputStream().copyTo(d.getOutputStream()) } catch (_: Exception) {} }.start(); try { d.getInputStream().copyTo(k.getOutputStream()) } catch (_: Exception) {}; ss.close() }.start()
+        val t0 = System.nanoTime(); val cc = try { a.n.abrir(L, libre, b.n.yo.id) } catch (e: java.io.IOException) { null }; ver("insiste si la puerta abre tarde", cc != null && System.nanoTime() - t0 > 1_000_000_000); cc?.cerrar()
+        // Llamada de regreso: a no alcanza a b, pero b sí a a
+        val tok = codigo(8); val ll = a.n.esperarLlamada(tok); val otroT = arch("regreso.bin", 200_000)
+        q = a.n.enviar(nadie, listOf(FuenteArchivo(otroT)), null) { Thread { try { b.n.regresar(L, a.n.puerto, a.n.yo.id, tok) } catch (e: Exception) { println(e) } }.start(); ll.get(8, TimeUnit.SECONDS) }.espera()
+        ver("llamada de regreso", q.estado == Estado.LISTO && iguales(otroT, File(b.dir, "regreso.bin")), q.causa)
+        ver("un pase vencido se cuelga", System.nanoTime().let { k -> try { b.n.regresar(L, a.n.puerto, a.n.yo.id, tok) } catch (e: Exception) {}; System.nanoTime() - k < 2_000_000_000 }, b.recibidos().filter { it.estado.vivo }.map { it.estado })
+        val quedan = b.recibidos().filter { it.estado.vivo }; if (quedan.isNotEmpty()) println("      siguen vivos: ${quedan.map { "${it.estado} ${resumen(it.items)} ${it.hecho}/${it.total} ${it.causa}" }}")
+        // Timbre
+        val est = LinkedBlockingQueue<String>(); a.n.sonar({ a.n.abrir(L, b.n.puerto, b.n.yo.id) }) { est.add(it) }; ver("sin confianza no suena", est.poll(5, TimeUnit.SECONDS) == "no")
+        b.timbra = true; var para = a.n.sonar({ a.n.abrir(L, b.n.puerto, b.n.yo.id) }) { est.add(it) }; ver("suena", est.poll(5, TimeUnit.SECONDS) == "sonando" && b.timbres.poll(3, TimeUnit.SECONDS)?.sonando == true); para(); ver("lo calla el que busca", est.poll(5, TimeUnit.SECONDS) == "listo" && b.callados.poll(5, TimeUnit.SECONDS) != null)
+        a.n.sonar({ a.n.abrir(L, b.n.puerto, b.n.yo.id) }) { est.add(it) }; est.poll(5, TimeUnit.SECONDS); b.timbres.poll(3, TimeUnit.SECONDS)?.callar(); ver("lo calla el que lo encontró", est.poll(5, TimeUnit.SECONDS) == "listo")
+        ver("se presentan con su dirección", b.conoce.any { it.first == a.n.yo.id && it.second == a.n.puerto })
+    }
     println(if (mal == 0) "TODO BIEN" else "$mal FALLAS"); base.deleteRecursively(); System.exit(if (mal == 0) 0 else 1)
 }

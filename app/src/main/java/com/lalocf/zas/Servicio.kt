@@ -35,6 +35,7 @@ object Avisos {
     fun canales(c: Context) { val m = c.getSystemService(NotificationManager::class.java)
         m.createNotificationChannel(NotificationChannel("ofertas", "Cuando te quieren mandar algo", NotificationManager.IMPORTANCE_HIGH))
         m.createNotificationChannel(NotificationChannel("llego", "Lo que llegó", NotificationManager.IMPORTANCE_DEFAULT))
+        m.createNotificationChannel(NotificationChannel("busca", "Cuando buscan este teléfono", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(false) })
         m.createNotificationChannel(NotificationChannel("avance", "Avance de los envíos", NotificationManager.IMPORTANCE_LOW))
         m.createNotificationChannel(NotificationChannel("fijo", "Listo para recibir", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) }) }
     fun abrir(c: Context, que: String = ""): PendingIntent = PendingIntent.getActivity(c, que.hashCode(), Intent(c, MainActivity::class.java).putExtra("ir", que).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -47,6 +48,8 @@ object Avisos {
         val n = base(c, "ofertas").setContentTitle(titulo).setContentText(texto).setPriority(NotificationCompat.PRIORITY_MAX).setCategory(NotificationCompat.CATEGORY_CALL).setContentIntent(abrir(c)).setTimeoutAfter(170_000).addAction(0, "Rechazar", boton(c, "no")).addAction(0, "Aceptar", boton(c, "si"))
         Miniaturas.deTexto(mini)?.let { n.setLargeIcon(it).setStyle(NotificationCompat.BigPictureStyle().bigPicture(it).bigLargeIcon(null as android.graphics.Bitmap?)) }; sale(c, 2, n.build())
     }
+    fun buscan(c: Context, n: String) { if (!Zas.alFrente) sale(c, 5, base(c, "busca").setContentTitle("$n busca este teléfono").setContentText("Toca para que deje de sonar").setPriority(NotificationCompat.PRIORITY_MAX).setCategory(NotificationCompat.CATEGORY_ALARM).setOngoing(true).setContentIntent(boton(c, "callar")).addAction(0, "Aquí está", boton(c, "callar")).build()) }
+    fun quitarBuscan(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(5)
     fun simple(c: Context, t: String, d: String) = sale(c, 60 + (t.hashCode() and 0xff), base(c, "llego").setContentTitle(t).setContentText(d).setAutoCancel(true).setContentIntent(abrir(c)).build())
     fun quitarOferta(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(2)
     fun avance(c: Context, t: Traspaso) = sale(c, 3, base(c, "avance").setContentTitle((if (t.envia) "Mandando a " else "Recibiendo de ") + t.con.nombre).setContentText(resumen(t.items) + if (t.pausado) ", en pausa" else ", ${peso(t.velocidad)}/s").setProgress(100, (t.fraccion * 100).toInt(), false).setOngoing(true).setSilent(true).setContentIntent(abrir(c)).build())
@@ -60,6 +63,7 @@ class Botones : BroadcastReceiver() { override fun onReceive(c: Context, i: Inte
     "si", "no" -> { val s = i.action == "si"; Zas.pedido?.responder?.invoke(s) ?: Zas.entrante?.responder(s); Avisos.quitarOferta(c)
         // Entrar a la red directa necesita la app en pantalla: Android enseña una ventana para confirmar
         if (s && Zas.pedido != null) try { Avisos.abrir(c).send() } catch (_: Exception) {} }
+    "callar" -> Zas.timbre?.callar()
     "nadie" -> { Zas.ajustes.ven = Ven.NADIE; Zas.refrescar() }
     "instalar" -> { val q = i.getIntExtra(PackageInstaller.EXTRA_STATUS, -1); if (q == PackageInstaller.STATUS_PENDING_USER_ACTION) @Suppress("DEPRECATION") i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let { c.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } else Zas.decir(if (q == PackageInstaller.STATUS_SUCCESS) "App instalada" else "No se instaló") }
 } } }
@@ -86,6 +90,7 @@ class PasarCopiado : Activity() {
 
 /** Qué se hace con cada cosa que llegó. */
 object Acciones {
+    fun mapa(c: Context, la: Double, lo: Double, n: String) { val v = "%.6f,%.6f".format(java.util.Locale.US, la, lo); ir(c, Intent(Intent.ACTION_VIEW, Uri.parse("geo:$v?q=$v(${Uri.encode(n)})")), "No hay una app de mapas") }
     fun copiar(c: Context, t: String) { c.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Zas", t)); if (Build.VERSION.SDK_INT < 33) Zas.decir("Copiado") }
     fun uri(c: Context, l: String): Uri = if (l.startsWith("content:")) Uri.parse(l) else FileProvider.getUriForFile(c, "com.lalocf.zas.archivos", File(l))
     private fun ir(c: Context, i: Intent, falla: String) = try { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { Zas.decir(falla) }

@@ -58,6 +58,7 @@ import com.lalocf.zas.core.*
         SnackbarHost(sn, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 84.dp)) { Snackbar(it, shape = RoundedCornerShape(24.dp)) }
     }
     HojaAbierta(hoja) { hoja = it }
+    Zas.timbre?.let { HojaTimbre(it) }
     Zas.entrante?.let { HojaOferta(it) } ?: Zas.pedido?.let { HojaPedido(it) }
     if (Zas.web && !Zas.webOculta) HojaWeb()
     Zas.enlaceListo?.let { HojaEnlace(it) }
@@ -94,6 +95,7 @@ import com.lalocf.zas.core.*
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Zas", Modifier.weight(1f), style = MaterialTheme.typography.displaySmall)
         if (Zas.equipos.values.any { it.id in Zas.ajustes.confianza }) { val c = LocalContext.current; IconButton({ Zas.pasarCopiado(c) }) { Icon(Icons.Rounded.ContentPasteGo, "Pasar lo copiado a mis aparatos") } }
+        IconButton({ abrir(Hoja.Aparatos) }) { Icon(Icons.Rounded.NearMe, "Ubicar aparatos") }
         IconButton({ abrir(Hoja.Escanear) }) { Icon(Icons.Rounded.QrCodeScanner, "Escanear un QR de Zas") }
     }
     Row(Modifier.hundir(CircleShape) { abrir(Hoja.Visible) }.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -151,7 +153,7 @@ import com.lalocf.zas.core.*
             Zas.ajustes.bienvenida -> {}
             !tiene(c, *permisosCerca()) -> TextButton({ pide.launch(permisosCerca()) }) { Text("Dar permiso de aparatos cercanos") }
             bt != null && !bt.isEnabled -> TextButton({ ir(Settings.ACTION_BLUETOOTH_SETTINGS) }) { Text("Encender Bluetooth") }
-            !c.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java).isWifiEnabled -> TextButton({ ir(if (android.os.Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS) }) { Text("Encender Wi-Fi") }
+            !Zas.wifiPrendido -> TextButton({ ir(if (android.os.Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS) }) { Text("Encender Wi-Fi") }
             android.os.Build.VERSION.SDK_INT <= 30 && !androidx.core.location.LocationManagerCompat.isLocationEnabled(c.getSystemService(android.location.LocationManager::class.java)) -> TextButton({ ir(Settings.ACTION_LOCATION_SOURCE_SETTINGS) }) { Text("Encender la ubicación") }
         }
     }
@@ -175,14 +177,17 @@ import com.lalocf.zas.core.*
     for (t in l) key(t.x) { Tarjeta(relleno = PaddingValues(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(when (t.estado) { Estado.LISTO -> "Llegó de ${t.con.nombre}"; Estado.CONECTANDO -> "Conectando con ${t.con.nombre}"; Estado.ESPERANDO -> "Esperando a que ${t.con.nombre} acepte"; Estado.PASANDO -> if (t.pausaOtro) "${t.con.nombre} lo pausó" else if (t.pausaMia) "En pausa" else (if (t.con.tipo == "enlace") "Subiendo " else if (t.envia) "Mandando a " else "Recibiendo de ") + t.con.nombre; else -> t.error ?: "No pasó" }, style = MaterialTheme.typography.titleMedium)
-                Text(when (t.estado) { Estado.PASANDO -> if (t.pausado) "${peso(t.hecho)} de ${peso(t.total)}" else listOf("${peso(t.hecho)} de ${peso(t.total)}", if (t.velocidad > 0) "${peso(t.velocidad)}/s" else "", cuanto(t.faltan)).filter { it.isNotEmpty() }.joinToString(", "); Estado.ESPERANDO -> t.pin?.let { "Debe ver el código $it" } ?: resumen(t.items); else -> resumen(t.items) }, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                Text(when (t.estado) { Estado.LISTO -> "Llegó de ${t.con.nombre}"; Estado.CONECTANDO -> "Conectando con ${t.con.nombre}"; Estado.ESPERANDO -> "Esperando a que ${t.con.nombre} acepte"; Estado.PASANDO -> if (t.cortado) "Volviendo a conectar con ${t.con.nombre}" else if (t.pausaOtro) "${t.con.nombre} lo pausó" else if (t.pausaMia) "En pausa" else (if (t.con.tipo == "enlace") "Subiendo " else if (t.envia) "Mandando a " else "Recibiendo de ") + t.con.nombre; else -> t.error ?: "No pasó" }, style = MaterialTheme.typography.titleMedium)
+                Text(when (t.estado) { Estado.PASANDO -> if (t.pausado) "${peso(t.hecho)} de ${peso(t.total)}" else listOf("${peso(t.hecho)} de ${peso(t.total)}", if (t.velocidad > 0) "${peso(t.velocidad)}/s" + (if (t.via == "bluetooth") " por Bluetooth" else "") else "", cuanto(t.faltan)).filter { it.isNotEmpty() }.joinToString(", "); Estado.ESPERANDO -> t.pin?.let { "Debe ver el código $it" } ?: resumen(t.items); else -> resumen(t.items) }, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             }
             if (t.sabePausar) IconButton({ Zas.nodo.pausar(t, !t.pausaMia) }) { Icon(if (t.pausaMia) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (t.pausaMia) "Seguir" else "Pausar") }
             if (t.estado.vivo) IconButton({ Zas.nodo.cancelar(t) }) { Icon(Icons.Rounded.Close, "Cancelar") }
             else if (t.lugares[0]?.let { Zas.mods[it] } == true) TextButton({ Acciones.aFunkVault(c, t.items[0], t.lugares[0]!!) }) { Text("Abrir en FunkVault") }
             else if (t.estado == Estado.LISTO && t.items.size == 1) TextButton({ Acciones.abrir(c, t.items[0], t.lugares[0]) }) { Text(if (t.items[0].c == "texto") "Copiar" else if (t.items[0].c == "wifi") "Guardar red" else "Abrir") }
         }
+        if (t.estado == Estado.PASANDO && t.via == "bluetooth" && t.total - t.hecho > 1_500_000) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            val on = Zas.wifiPrendido; Text(if (on) "Por Bluetooth va lento. Entren los dos al mismo Wi-Fi y se cambia solo." else "Por Bluetooth va lento. Con Wi-Fi se cambia solo.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            TextButton({ try { c.startActivity(Intent(if (android.os.Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) {} }) { Text(if (on) "Elegir Wi-Fi" else "Encender Wi-Fi") } }
         if (t.estado == Estado.PASANDO) { val f by animateFloatAsState(t.fraccion, tween(200), label = "f"); LinearProgressIndicator({ f }, Modifier.fillMaxWidth().padding(top = 10.dp, end = 12.dp).height(6.dp), drawStopIndicator = {}) }
     } }
 }

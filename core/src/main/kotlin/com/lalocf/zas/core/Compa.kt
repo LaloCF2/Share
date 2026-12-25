@@ -33,6 +33,7 @@ class DestinoCarpeta(val dir: File) : Destino {
  *   album <nombre> <fotos>       abre un álbum entre varios
  *   enlace <días> <archivos>     crea un enlace de verdad y luego lo borra
  *   nimbo <contraseña> <archivos> guarda en el Nimbo de esta red
+ *   sonar <ip:puerto> <segundos> hace sonar a otro aparato
  *   mandar <ip:puerto> <cosas>   manda archivos, o textos que empiecen con "texto:"
  */
 object Compa {
@@ -43,6 +44,9 @@ object Compa {
         val n = Nodo(llave, { System.getenv("ZAS_NOMBRE") ?: "Compu de prueba" }, "pc", DestinoCarpeta(dir), object : Oyente {
             override fun decidir(id: String) = true
             override fun oferta(e: Entrante) = e.responder(true)
+            override fun conocido(p: Persona, ip: String, puerto: Int) = println("CONOCIDO ${p.nombre} $ip:$puerto")
+            override fun suena(t: Timbre): Boolean { println("SUENA por ${t.con.nombre}"); return true }
+            override fun callo(t: Timbre) = println("CALLO")
             override fun traspaso(t: Traspaso) {
                 println("${if (t.envia) "ENVIO" else "RECIBO"} ${t.estado} ${t.con.nombre}: ${resumen(t.items)} ${t.hecho}/${t.total} pin=${t.pin} ${t.error ?: ""} ${t.items.mapNotNull { it.v }.joinToString("|").take(300)}")
                 if (t.envia && !t.estado.vivo) { bien = t.estado == Estado.LISTO; println("${peso(t.total * 1000 / maxOf(1, t.fin - t.inicio))}/s"); fin.countDown() }
@@ -60,6 +64,7 @@ object Compa {
             n.web.ofrece = a.drop(2).map { FuenteArchivo(File(it), "foto", mime = "image/png") }; println("ALBUM ${n.web.enlace("127.0.0.1")}"); Thread.currentThread().join() }
         if (a.getOrNull(0) == "recibir") { Thread.currentThread().join() }
         val (ip, p) = a[1].split(":")
+        if (a[0] == "sonar") { val x = CountDownLatch(1); var r = ""; val para = n.sonar({ n.abrir(listOf(ip), p.toInt(), null) }) { println("TIMBRE $it"); r = it; if (it != "sonando") x.countDown() }; x.await(a[2].toLong(), java.util.concurrent.TimeUnit.SECONDS); para(); Thread.sleep(600); System.exit(if (r in setOf("sonando", "listo")) 0 else 1) }
         val f = a.drop(2).map { if (it.startsWith("texto:")) FuenteTexto(Item(it.drop(6).take(60), 0, "text/plain", 0, if (it.drop(6).startsWith("http")) "enlace" else "texto", it.drop(6))) else FuenteArchivo(File(it), when (it.substringAfterLast('.')) { "png", "jpg" -> "foto"; "mp4" -> "video"; else -> "archivo" }, mime = when (it.substringAfterLast('.')) { "png" -> "image/png"; "jpg" -> "image/jpeg"; else -> "application/octet-stream" }) }
         n.enviar(Persona("", "", ""), f, null, n.directo(listOf(ip), p.toInt(), null)); fin.await(); Thread.sleep(200); System.exit(if (bien) 0 else 1)
     }
