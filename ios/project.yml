@@ -3,16 +3,16 @@ options: { bundleIdPrefix: com.lalocf, deploymentTarget: { iOS: "15.0" }, create
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "2"
     CODE_SIGNING_ALLOWED: "NO"
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
   Zas:
     type: application
     platform: iOS
-    sources: [Nucleo, Zas, { path: ../core/src/main/resources/zas-web.html, buildPhase: resources }]
-    dependencies: [{ target: ZasCompartir }]
+    sources: [Nucleo, Comun, Zas, { path: ../core/src/main/resources/zas-web.html, buildPhase: resources }]
+    dependencies: [{ target: ZasCompartir }, { target: ZasAvance }]
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.lalocf.zas, ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon } }
     info:
       path: Zas/Info.plist
@@ -33,6 +33,9 @@ targets:
         NSCameraUsageDescription: Para leer el QR de otro aparato con Zas.
         NSLocationWhenInUseUsageDescription: Para mandar dónde estás, solo cuando tú lo pidas.
         NSContactsUsageDescription: Para guardar los contactos que te manden.
+        NSSupportsLiveActivities: true
+        UIBackgroundModes: [audio]
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
         CFBundleURLTypes: [{ CFBundleURLName: com.lalocf.zas, CFBundleURLSchemes: [zas] }]
         CFBundleDocumentTypes: [{ CFBundleTypeName: Archivo, LSHandlerRank: Alternate, LSItemContentTypes: [public.data] }]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
@@ -55,6 +58,20 @@ targets:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: CompartirVC
           NSExtensionAttributes: { NSExtensionActivationRule: { NSExtensionActivationSupportsFileWithMaxCount: 100, NSExtensionActivationSupportsImageWithMaxCount: 100, NSExtensionActivationSupportsMovieWithMaxCount: 100, NSExtensionActivationSupportsText: true, NSExtensionActivationSupportsWebURLWithMaxCount: 1 } }
+  ZasAvance:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.1"
+    sources: [Comun, Avance]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.lalocf.zas.avance } }
+    info:
+      path: Avance/Info.plist
+      properties:
+        CFBundleDisplayName: Zas
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: es
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
   Pruebas:
     type: bundle.ui-testing
     platform: iOS

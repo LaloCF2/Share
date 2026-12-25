@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
     static var guarda: NSObject?
     static var arriba: UIViewController? { var v = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.isKeyWindow }?.rootViewController; while let p = v?.presentedViewController, !p.isBeingDismissed { v = p }; return v }
     static func mostrar(_ v: UIViewController) { if let p = v.popoverPresentationController, let a = arriba { p.sourceView = a.view; p.sourceRect = CGRect(x: a.view.bounds.midX, y: a.view.bounds.midY, width: 1, height: 1); p.permittedArrowDirections = [] }; arriba?.present(v, animated: true) }
-    nonisolated static func cache(_ n: String) -> URL { let d = FileManager.default.temporaryDirectory.appendingPathComponent("envio/" + UUID().uuidString); try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); return d.appendingPathComponent(n) }
+    nonisolated static func cache(_ n: String) -> URL { let d = Origen.raiz.appendingPathComponent(UUID().uuidString); try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); return d.appendingPathComponent(n) }
 
     static func fotos(_ f: @escaping ([Fuente]) -> Void) {
         var c = PHPickerConfiguration(); c.selectionLimit = 100; c.filter = .any(of: [.images, .videos]); c.preferredAssetRepresentationMode = UserDefaults.standard.bool(forKey: "compatible") ? .compatible : .current

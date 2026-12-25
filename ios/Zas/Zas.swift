@@ -18,7 +18,7 @@ enum Ven: Int, CaseIterable, Identifiable { case todos, diez, confianza, nadie
     var titulo: String { ["Todos", "Todos por 10 minutos", "Solo de confianza", "Nadie"][rawValue] }
 }
 
-struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String, tipo: String, items: [Item], lugares: [Int: String], cuando: Date, estado: Estado; var id: String { x + (envia ? "e" : "r") } }
+struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String, tipo: String, items: [Item], lugares: [Int: String], cuando: Date, estado: Estado; var quien: String?; var origen: [String]?; var id: String { x + (envia ? "e" : "r") } }
 
 @MainActor final class Zas: ObservableObject, Oyente {
     static let yo = Zas()
@@ -33,6 +33,12 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     @Published var aviso: String?
     @Published var estorbo: String?
     @Published var webAbierta = false
+    @Published var webOculta = false
+    @Published var aportes = 0
+    @Published var recuerdos = Recuerdos.leer() { didSet { recuerdos.guardar() } }
+    @Published var enlaceListo: Enlace?
+    let nube = Enlaces()
+    private var origenes: [String: [String]] = [:], enCamino: Set<String> = [], intentos: [String: Date] = [:], vuelta = 0
     @Published var pagina = 0
     /// Cambia cada décima mientras algo se mueve.
     @Published var pulso = 0
@@ -64,6 +70,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     // MARK: Vida de la app
 
     func activar() {
+        Despierto.yo.poner(false)
         if fondo != .invalid { UIApplication.shared.endBackgroundTask(fondo); fondo = .invalid }
         // Los permisos de iOS se piden después de explicar para qué son
         guard p.bool(forKey: "bienvenido") else { return }; if activo { reanunciar(); return }; activo = true
@@ -74,14 +81,17 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     /// iOS duerme las apps que no están en pantalla: se termina lo que esté pasando y luego se apaga todo.
     func pausar() {
         if hayVivos || webAbierta {
-            guard fondo == .invalid else { return }
-            fondo = UIApplication.shared.beginBackgroundTask { [weak self] in Task { @MainActor in guard let s = self else { return }; s.dormir(); UIApplication.shared.endBackgroundTask(s.fondo); s.fondo = .invalid } }
+            guard fondo == .invalid else { return }; if hayVivos { Despierto.yo.poner(true) }
+            fondo = UIApplication.shared.beginBackgroundTask { [weak self] in Task { @MainActor in guard let s = self else { return }; if !Despierto.yo.activo { s.dormir() }; UIApplication.shared.endBackgroundTask(s.fondo); s.fondo = .invalid } }
         } else { dormir() }
     }
     private func dormir() { guard activo else { return }; activo = false; limpia?.invalidate(); vecinos.parar(); radio.apagar(); nodo.apagar(); equipos = equipos.filter { $0.value.porQr } }
     private func reanunciar() { if ven != .nadie, !nodo.anunciado, !hayVivos, entrante == nil, !webAbierta { nodo.encender(anunciar: true) {} } }
     private func limpiar() {
-        reanunciar()
+        reanunciar(); vuelta += 1; if vuelta % 4 == 1 { buscarNimbo() }
+        if recuerdos.enlaces.contains(where: { !$0.vivo }) { recuerdos.enlaces.removeAll { !$0.vivo } }
+        // Los que entraron por QR no avisan cuando se van: se les toca la puerta de vez en cuando
+        if vuelta % 3 == 0 { for e in equipos.values where e.porQr && e.punto == nil && e.ble == nil && !traspasos.contains(where: { $0.estado.vivo && $0.con.id == e.id }) { let l = e.ips.compactMap { Red.punto($0, e.puerto) }; Task { if let c = try? await Red.conectar(l, limite: 2) { c.cancel() } else { equipos[e.clave] = nil } } } }
         equipos = equipos.filter { $0.value.punto != nil || $0.value.porQr || Date().timeIntervalSince($0.value.visto) < 25 }
         if ven == .diez, let d = p.object(forKey: "diez") as? Date, Date() > d { ven = .confianza }
     }
@@ -90,6 +100,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
 
     func vi(_ e: Equipo) {
         guard e.clave != nodo.yo.id.prefix(12), bloqueados[e.id] == nil else { return }
+        defer { if let x = equipos[e.clave] { aparecio(x) } }
         guard var v = equipos[e.clave] else { withAnimation(.spring(response: 0.5, dampingFraction: 0.65)) { equipos[e.clave] = e }; return }
         if e.id.count > v.id.count { v.id = e.id }; if !e.nombre.isEmpty { v.nombre = e.nombre }; if !e.tipo.isEmpty { v.tipo = e.tipo }
         if e.punto != nil { v.punto = e.punto }; if !e.ips.isEmpty { v.ips = Array(NSOrderedSet(array: e.ips + v.ips).array.compactMap { $0 as? String }.prefix(6)) }; if e.puerto > 0 { v.puerto = e.puerto }
@@ -104,6 +115,8 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     }
     /// Entiende el QR de Zas (http://ip:puerto/clave#id) y zas://conectar?h=ip&p=puerto&i=id
     func conectar(_ u: URL) {
+        // El QR de un álbum es para el navegador, tenga uno la app o no
+        if u.scheme == "http", u.fragment == "album" { UIApplication.shared.open(u); return }
         var ip = u.host ?? "", pu = u.port ?? 0, id = u.fragment
         if u.scheme == "zas" { let q = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []; func v(_ k: String) -> String? { q.first { $0.name == k }?.value }; ip = v("h") ?? ""; pu = Int(v("p") ?? "") ?? 0; id = v("i") }
         guard ip.range(of: "^[0-9.]{7,15}$", options: .regularExpression) != nil, (1...65535).contains(pu), id == nil || id!.range(of: "^[0-9a-f]{16}$", options: .regularExpression) != nil, let e = Red.punto(ip, pu) else { aviso = "Ese QR no es de Zas"; return }
@@ -112,11 +125,61 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
 
     // MARK: Mandar
 
-    func enviar(_ e: Equipo, _ f: [Fuente]) {
-        guard !f.isEmpty else { return }; UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    /// A alguien que quizá no está: si aparece en 8 segundos se manda; si no, queda en espera.
+    func mandarA(_ id: String, _ nombre: String, _ tipo: String, _ f: [Fuente]) {
+        guard !f.isEmpty else { return }; let k = String(id.prefix(12)); if let e = equipos[k] { enviar(e, f); return }; aviso = "Buscando a \(nombre)…"
+        Task { for _ in 0..<27 { try? await Task.sleep(nanoseconds: 300_000_000); if let e = equipos[k] { enviar(e, f); return } }; esperar(id, nombre, tipo, f) }
+    }
+    /// Se guarda una copia: así puede mandarse mañana, aunque la app se haya cerrado.
+    func esperar(_ id: String, _ nombre: String, _ tipo: String, _ f: [Fuente]) {
+        Task {
+            let x = azar(6).hex; let r = await Task.detached { () -> [Pendiente.Cosa]? in
+                let d = Recuerdos.espera(x); try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); var l: [Pendiente.Cosa] = []
+                for (i, q) in f.enumerated() { guard let u = q.url else { l.append(.init(item: q.item, ruta: "")); continue }
+                    let s = (q.raiz ?? u), a = s.startAccessingSecurityScopedResource(); defer { if a { s.stopAccessingSecurityScopedResource() } }
+                    guard (try? FileManager.default.copyItem(at: u, to: d.appendingPathComponent("\(i)"))) != nil else { try? FileManager.default.removeItem(at: d); return nil }; l.append(.init(item: q.item, ruta: "\(i)")) }
+                return l }.value
+            guard let l = r else { aviso = "No se pudo dejar en espera. Revisa el espacio"; return }
+            recuerdos.espera.append(Pendiente(x: x, id: id, nombre: nombre, tipo: tipo, cosas: l)); aviso = "Se manda cuando aparezca \(nombre), con Zas abierta"; if let e = equipos[String(id.prefix(12))] { aparecio(e) }
+        }
+    }
+    func yaNoEsperar(_ p: Pendiente) { recuerdos.espera.removeAll { $0.x == p.x }; try? FileManager.default.removeItem(at: Recuerdos.espera(p.x)) }
+    private func aparecio(_ e: Equipo) {
+        guard let p = recuerdos.espera.first(where: { $0.id.prefix(12) == e.clave && !enCamino.contains($0.x) && Date().timeIntervalSince(intentos[$0.x] ?? .distantPast) > 45 }) else { return }
+        enCamino.insert(p.x); intentos[p.x] = Date()
+        enviar(e, p.cosas.map { Fuente(item: $0.item, url: $0.ruta.isEmpty ? nil : Recuerdos.espera(p.x).appendingPathComponent($0.ruta)) }) { t in self.enCamino.remove(p.x); if [.listo, .rechazado, .cancelado].contains(t.estado) { self.yaNoEsperar(p) } }
+    }
+    /// Lo último que se copió, a todos los aparatos de confianza que estén cerca.
+    func pasarCopiado() { Elegir.copiado { [self] f in
+        let l = equipos.values.filter { confianza[$0.id] != nil }; if l.isEmpty { aviso = confianza.isEmpty ? "Primero marca tus aparatos como de confianza" : "Ningún aparato de confianza está cerca"; return }
+        l.forEach { enviar($0, f) }; aviso = "Lo copiado va para " + l.map(\.nombre).joined(separator: " y ") } }
+    func reenviar(_ r: Registro) {
+        let l = zip(r.items, r.origen ?? []).compactMap { Origen.abrir($0, $1) }; if l.isEmpty { aviso = "Ya no se puede leer lo que mandaste. Elígelo otra vez"; return }
+        if l.count < r.items.count { aviso = "Van \(l.count) de \(r.items.count): lo demás ya no está" }; mandarA(r.quien ?? "", r.con, r.tipo, l)
+    }
+
+    // MARK: Enlaces y Nimbo
+
+    func crearEnlace(_ f: [Fuente], dias: Int, clave: String?, tope: Int?) {
+        let l = f.filter { $0.url != nil }, nombre = resumen(l.map(\.item))
+        Task {
+            var s = l; if l.count > 10 || l.contains(where: { $0.item.n.contains("/") }) {
+                aviso = "Juntando todo en un zip…"; let z = Elegir.cache("Zas \(l.count) archivos.zip"); guard Zip.peso(l) > 0, (try? await Task.detached(operation: { try await Zip.guardar(l, en: z) }).value) != nil, let q = Fuente.archivo(z, clase: "archivo") else { aviso = "No se pudo juntar. Manda menos archivos"; return }; s = [q] }
+            let juntos = s; nodo.encargo(Persona(id: "enlace", nombre: "tu enlace", tipo: "enlace"), s.map(\.item)) { [nube] t in
+                let e = try await nube.crear(juntos, nombre, dias: dias, clave: clave, tope: tope, t); await MainActor.run { self.recuerdos.enlaces.insert(e, at: 0); self.enlaceListo = e } }
+        }
+    }
+    func borrarEnlace(_ e: Enlace) { Task { do { try await nube.borrar(e); recuerdos.enlaces.removeAll { $0.id == e.id }; aviso = "Enlace borrado" } catch { aviso = error.localizedDescription } } }
+    private func buscarNimbo() { guard let n = recuerdos.nimbo else { return }; Task { if await n.vive() { vi(Equipo(id: "nimbo", nombre: n.nombre, tipo: "nube", porQr: false)) } } }
+    func ponerNimbo(_ n: Nimbo?) { recuerdos.nimbo = n; equipos["nimbo"] = nil; buscarNimbo() }
+
+    func enviar(_ e: Equipo, _ f: [Fuente], _ alFinal: ((Traspaso) -> Void)? = nil) {
+        guard !f.isEmpty else { return }; UIImpactFeedbackGenerator(style: .medium).impactOccurred(); Vuelos.yo.lanzar(e.clave, f); Sonidos.envio()
+        if e.tipo == "nube" { guard let n = recuerdos.nimbo else { return }; let l = f.map { $0.url == nil ? Origen.comoArchivo($0.item) : $0 }; let t = nodo.encargo(Persona(id: "nimbo", nombre: n.nombre, tipo: "nube"), l.map(\.item)) { try await n.subir(l, $0) }; origenes[t.x] = l.map { Origen.de($0) }; return }
         Task {
             let mini = await Miniaturas.enTexto(f.first { $0.item.c == "foto" || $0.item.c == "video" })
-            nodo.enviar(a: Persona(id: e.id, nombre: e.nombre, tipo: e.tipo), f, mini: mini) { t in try await self.llamar(e, t) }
+            let t = nodo.enviar(a: Persona(id: e.id, nombre: e.nombre, tipo: e.tipo), f, mini: mini) { t in try await self.llamar(e, t) }; origenes[t.x] = f.map { Origen.de($0) }
+            if let g = alFinal { while t.estado.vivo { try? await Task.sleep(nanoseconds: 300_000_000) }; g(t) }
         }
     }
     private func llamar(_ o: Equipo, _ t: Traspaso) async throws -> Canal {
@@ -174,22 +237,24 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         pulso += 1
         if t.estado.vivo { if reloj == nil { UIApplication.shared.isIdleTimerDisabled = true; reloj = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in Task { @MainActor in self?.latir() } } } }
         else {
-            anotar(t); if let s = ultimaRed, t.envia, !hayVivos { Puente.salir(s); ultimaRed = nil }
-            if t.estado == .listo { UINotificationFeedbackGenerator().notificationOccurred(.success); if !t.envia { if UIApplication.shared.applicationState != .active { notificar("Llegó de \(t.con.nombre)", resumen(t.items)) }; if t.items.count == 1, ["texto", "enlace"].contains(t.items[0].c), p.object(forKey: "copiar") as? Bool ?? true { UIPasteboard.general.string = t.items[0].v } } }
+            if t.con.tipo != "enlace" { anotar(t) }; if t.con.id.count == 16, t.estado == .listo { recuerdos.conocidos.removeAll { $0.id == t.con.id }; recuerdos.conocidos.insert(t.con, at: 0); if recuerdos.conocidos.count > 60 { recuerdos.conocidos.removeLast() } }
+            if let a = web.album { aportes = a.todo.count }; if let s = ultimaRed, t.envia, !hayVivos { Puente.salir(s); ultimaRed = nil }
+            if t.estado == .listo { UINotificationFeedbackGenerator().notificationOccurred(.success); if !t.envia { Sonidos.llego(); Vuelos.yo.llegar(String(t.con.id.prefix(12)), t); if UIApplication.shared.applicationState != .active { notificar("Llegó de \(t.con.nombre)", resumen(t.items)) }; if t.items.count == 1, ["texto", "enlace"].contains(t.items[0].c), p.object(forKey: "copiar") as? Bool ?? true { UIPasteboard.general.string = t.items[0].v } } }
             else { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
         }
     }
-    private func latir() { pulso += 1; if !hayVivos { reloj?.invalidate(); reloj = nil; UIApplication.shared.isIdleTimerDisabled = webAbierta; if UIApplication.shared.applicationState == .background { dormir(); if fondo != .invalid { UIApplication.shared.endBackgroundTask(fondo); fondo = .invalid } } } }
+    private func latir() { pulso += 1; if pulso % 10 == 0 { Avance.yo.poner(traspasos) }; if !hayVivos { Avance.yo.poner(traspasos); Despierto.yo.poner(false); reloj?.invalidate(); reloj = nil; UIApplication.shared.isIdleTimerDisabled = webAbierta; if UIApplication.shared.applicationState == .background { dormir(); if fondo != .invalid { UIApplication.shared.endBackgroundTask(fondo); fondo = .invalid } } } }
     private func notificar(_ t: String, _ b: String) { let c = UNMutableNotificationContent(); c.title = t; c.body = b; c.sound = .default; UNUserNotificationCenter.current().add(.init(identifier: UUID().uuidString, content: c, trigger: nil)) }
 
-    func abrirWeb() { web.abrir(); web.ofrece = bandeja; webAbierta = true; UIApplication.shared.isIdleTimerDisabled = true }
+    func abrirAlbum(_ n: String) { abrirWeb(); let t = n.trimmingCharacters(in: .whitespaces); web.album = Web.Album(t.isEmpty ? "Álbum" : String(t.prefix(40))); aportes = 0 }
+    func abrirWeb() { if webAbierta { cerrarWeb() }; webOculta = false; web.abrir(); web.ofrece = bandeja; webAbierta = true; UIApplication.shared.isIdleTimerDisabled = true }
     func cerrarWeb() { web.cerrar(); webAbierta = false; UIApplication.shared.isIdleTimerDisabled = hayVivos }
 
     // MARK: Historial
 
     private static var archivo: URL { Guardado.interno.appendingPathComponent("historial.json") }
     private static func leerHistorial() -> [Registro] { (try? JSONDecoder().decode([Registro].self, from: Data(contentsOf: archivo))) ?? [] }
-    private func anotar(_ t: Traspaso) { historial.removeAll { $0.id == t.id }; historial.insert(Registro(x: t.x, envia: t.envia, con: t.con.nombre, tipo: t.con.tipo, items: Array(t.items.prefix(200)), lugares: t.lugares, cuando: Date(), estado: t.estado), at: 0); if historial.count > 300 { historial.removeLast(historial.count - 300) }; guardarHistorial() }
+    private func anotar(_ t: Traspaso) { historial.removeAll { $0.id == t.id }; historial.insert(Registro(x: t.x, envia: t.envia, con: t.con.nombre, tipo: t.con.tipo, items: Array(t.items.prefix(200)), lugares: t.lugares, cuando: Date(), estado: t.estado, quien: t.con.id, origen: origenes.removeValue(forKey: t.x).map { Array($0.prefix(200)) }), at: 0); if historial.count > 300 { historial.removeLast(historial.count - 300) }; guardarHistorial() }
     func guardarHistorial() { let h = historial, u = Zas.archivo; DispatchQueue.global(qos: .utility).async { try? JSONEncoder().encode(h).write(to: u, options: .atomic) } }
 }
 
@@ -214,7 +279,9 @@ final class Guardado: Destino, @unchecked Sendable {
     private func media(_ de: String, _ i: Item) -> URL { Guardado.interno.appendingPathComponent("medias/" + sha(Data("\(de)|\(i.n)|\(i.s)|\(i.d)".utf8)).prefix(10).hex) }
     func avance(_ de: String, _ i: Item) -> Int64 { ((try? FileManager.default.attributesOfItem(atPath: media(de, i).path))?[.size] as? NSNumber)?.int64Value ?? 0 }
     func abrir(_ de: String, _ i: Item, _ desde: Int64) throws -> FileHandle { let u = media(de, i); if !FileManager.default.fileExists(atPath: u.path) { guard FileManager.default.createFile(atPath: u.path, contents: nil) else { throw Falla.puente("No se pudo guardar") } }; let h = try FileHandle(forWritingTo: u); try h.truncate(atOffset: UInt64(desde)); return h }
-    func terminar(_ de: String, _ i: Item, _ x: String, _ n: Int) async throws -> String {
+    func terminar(_ de: String, _ i: Item, _ x: String, _ n: Int) async throws -> String { try await terminar(de, i, x, n, dejar: false) }
+    /// Con [dejar], la foto se queda también en Archivos: el álbum la sigue ofreciendo a los demás.
+    func terminar(_ de: String, _ i: Item, _ x: String, _ n: Int, dejar: Bool) async throws -> String {
         let fm = FileManager.default, origen = media(de, i); if !fm.fileExists(atPath: origen.path) { fm.createFile(atPath: origen.path, contents: nil) }
         var d = Guardado.visible.appendingPathComponent(i.n); try fm.createDirectory(at: d.deletingLastPathComponent(), withIntermediateDirectories: true)
         let base = d.deletingPathExtension().path, e = d.pathExtension; var k = 1
@@ -223,7 +290,7 @@ final class Guardado: Destino, @unchecked Sendable {
         guard i.c == "foto" || i.c == "video", !i.n.contains("/") else { return ruta(d) }
         await Miniaturas.guardar(d, i.c, x, n)
         guard UserDefaults.standard.object(forKey: "fotos") as? Bool ?? true, await permiso() else { return ruta(d) }
-        do { try await PHPhotoLibrary.shared().performChanges { let o = PHAssetResourceCreationOptions(); o.shouldMoveFile = true; o.originalFilename = i.corto; PHAssetCreationRequest.forAsset().addResource(with: i.c == "foto" ? .photo : .video, fileURL: d, options: o) }; return "fotos:" } catch { return ruta(d) }
+        do { try await PHPhotoLibrary.shared().performChanges { let o = PHAssetResourceCreationOptions(); o.shouldMoveFile = !dejar; o.originalFilename = i.corto; PHAssetCreationRequest.forAsset().addResource(with: i.c == "foto" ? .photo : .video, fileURL: d, options: o) }; return dejar ? ruta(d) : "fotos:" } catch { return ruta(d) }
     }
     private func ruta(_ u: URL) -> String { "doc:" + u.path.replacingOccurrences(of: Guardado.visible.path + "/", with: "") }
     static func url(_ l: String?) -> URL? { guard let l = l, l.hasPrefix("doc:") else { return nil }; let u = visible.appendingPathComponent(String(l.dropFirst(4))); return FileManager.default.fileExists(atPath: u.path) ? u : nil }

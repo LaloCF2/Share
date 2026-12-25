@@ -71,8 +71,8 @@ final class Nodo: @unchecked Sendable {
         } catch { c.cancel() }
     }
     private func saludar(_ c: Canal, _ tok: String?) async throws -> Obj {
-        var o: Obj = ["t": "hola", "v": 1, "n": nombre(), "k": tipo]; if let t = tok { o["tok"] = t }
-        try await c.mandar(o); let h = try await c.leerJson(); guard h.s("t") == "hola" else { throw Falla.red("no saludó") }; return h
+        var o: Obj = ["t": "hola", "v": 2, "n": nombre(), "k": tipo]; if let t = tok { o["tok"] = t }
+        try await c.mandar(o); let h = try await c.leerJson(); guard h.s("t") == "hola" else { throw Falla.red("no saludó") }; c.version = Int(h.n("v")); return h
     }
     private func persona(_ c: Canal, _ h: Obj) -> Persona {
         let n = String((h.s("n") ?? "").filter { !$0.isNewline }.prefix(40)).trimmingCharacters(in: .whitespacesAndNewlines); return Persona(id: c.idOtro, nombre: n.isEmpty ? "Sin nombre" : n, tipo: h.s("k") ?? "otro")
@@ -126,7 +126,8 @@ final class Nodo: @unchecked Sendable {
         await MainActor.run { t.estado = .pasando; if t.inicio == nil { t.inicio = Date() }; oyente?.cambio(t) }
         c.limite(0)
         // Mientras se manda, alguien escucha por si el otro cancela o avisa que ya acabó
-        let fin = Task { () async throws -> Void in while true { if try await c.leerJson().s("t") == "listo" { return } } }
+        t.pausaOtro = false; if t.pausaMia && c.version >= 2 { try await c.mandar(["t": "pausa"]) }
+        let fin = Task { () async throws -> Void in while true { let m = try await c.leerJson().s("t"); if m == "listo" { return }; _ = await self.pausas(t, m) } }
         do {
             for (i, x) in f.enumerated() where !x.item.enOferta {
                 var p = inicia(i); if p == x.item.s && p > 0 { continue }
@@ -136,6 +137,7 @@ final class Nodo: @unchecked Sendable {
                 guard let h = try? FileHandle(forReadingFrom: u) else { try? await c.mandar(["t": "alto"]); throw Falla.fuente("No se pudo leer " + x.item.corto) }
                 defer { try? h.close() }; try h.seek(toOffset: UInt64(p))
                 while p < x.item.s {
+                    try await esperarPausa(c, t)
                     let b = (try? h.read(upToCount: Int(min(Int64(Canal.bloque), x.item.s - p)))) ?? Data()
                     if b.isEmpty { try? await c.mandar(["t": "alto"]); throw Falla.fuente(x.item.corto + " cambió mientras se mandaba") }
                     try await c.mandar("D", b); p += Int64(b.count); t.hecho += Int64(b.count); t.medir()
@@ -143,13 +145,42 @@ final class Nodo: @unchecked Sendable {
                 }
                 try await c.mandar(["t": "fin", "i": i])
             }
-            c.limite(120); try await fin.value
+            // Con una pausa del otro lado al final, "listo" puede tardar
+            c.limite(t.pausado ? 0 : 120); try await fin.value
         } catch {
             if let x = error as? Falla { switch x { case .fuente, .alto: throw error; default: break } }
             // Si el otro alcanzó a decir por qué, esa es la razón de verdad
             c.limite(1.5); try await fin.value
         }
         c.limite(0); t.hecho = t.total; await MainActor.run { t.estado = .listo; t.fin = Date(); oyente?.cambio(t) }; c.cerrar()
+    }
+
+    private func pausas(_ t: Traspaso, _ m: String?) async -> Bool {
+        switch m {
+        case "pausa": t.pausaOtro = true; t.velocidad = 0; await MainActor.run { oyente?.cambio(t) }; return true
+        case "sigue": t.pausaOtro = false; await MainActor.run { oyente?.cambio(t) }; return true
+        case "late": return true
+        default: return false
+        }
+    }
+    /// En pausa la conexión se queda abierta con un latido cada 5 segundos, para seguir al instante.
+    private func esperarPausa(_ c: Canal, _ t: Traspaso) async throws {
+        var k = 0
+        while t.quieto && !t.cancelado { if k % 25 == 0 { try await c.mandar(["t": "late"]) }; k += 1; try await Task.sleep(nanoseconds: 200_000_000) }
+    }
+    @MainActor func pausar(_ t: Traspaso, _ si: Bool) {
+        guard t.estado == .pasando, t.pausaMia != si else { return }; t.pausaMia = si; t.velocidad = 0; oyente?.cambio(t)
+        if let c = t.canal, c.version >= 2 { Task { try? await c.mandar(["t": si ? "pausa" : "sigue"]) } }
+    }
+
+    /// Algo que se manda a un lugar que no es otro Zas (Nimbo, un enlace) pero se ve igual que un envío.
+    @MainActor @discardableResult func encargo(_ a: Persona, _ items: [Item], _ trabajo: @escaping (Traspaso) async throws -> Void) -> Traspaso {
+        let t = Traspaso(x: azar(8).hex, envia: true, con: a, items: items); t.encargo = true; t.estado = .pasando; t.inicio = Date(); oyente?.cambio(t)
+        Task.detached(priority: .userInitiated) { [self] in
+            do { try await trabajo(t); if t.cancelado { throw Falla.alto(porElOtro: false) }; t.hecho = t.total; await MainActor.run { t.estado = .listo; t.fin = Date(); oyente?.cambio(t) } }
+            catch { await terminar(t, error is Falla ? error : Falla.puente("No se pudo mandar a \(a.nombre). Revisa tu conexión")) }
+        }
+        return t
     }
 
     @MainActor private func terminar(_ t: Traspaso, _ e: Error) {
@@ -166,7 +197,7 @@ final class Nodo: @unchecked Sendable {
 
     @MainActor func cancelar(_ t: Traspaso) {
         guard t.estado.vivo else { return }; t.cancelado = true
-        if let c = t.canal { Task { try? await c.mandar(["t": "alto"]); try? await Task.sleep(nanoseconds: 150_000_000); c.cerrar() } } else { terminar(t, Falla.alto(porElOtro: false)) }
+        if let c = t.canal { Task { try? await c.mandar(["t": "alto"]); try? await Task.sleep(nanoseconds: 150_000_000); c.cerrar() } } else if !t.encargo { terminar(t, Falla.alto(porElOtro: false)) }
     }
 
     // MARK: Recibir
@@ -207,7 +238,8 @@ final class Nodo: @unchecked Sendable {
             let desde: [Int64] = items.enumerated().map { i, x in x.enOferta ? 0 : ya[i] != nil ? x.s : min(max(0, des.avance(q.id, x)), x.s) }
             t.hecho = desde.reduce(0, +); await MainActor.run { t.estado = .pasando; t.error = nil; if t.inicio == nil { t.inicio = Date() }; oyente?.cambio(t) }
             try await c.mandar(["t": "si", "desde": desde])
-            func mensaje() async throws -> Obj { if let p = primero { primero = nil; return try await p.value }; return try await c.leerJson() }
+            t.pausaOtro = false; if t.pausaMia && c.version >= 2 { try await c.mandar(["t": "pausa"]) }
+            func mensaje() async throws -> Obj { while true { let m: Obj; if let p = primero { primero = nil; m = try await p.value } else { m = try await c.leerJson() }; if await pausas(t, m.s("t")) { c.limite(45); continue }; return m } }
 
             for (i, x) in items.enumerated() where !x.enOferta {
                 c.limite(45)
@@ -216,12 +248,12 @@ final class Nodo: @unchecked Sendable {
                 var p = desde[i]; let f = try des.abrir(q.id, x, p); defer { try? f.close() }
                 while p < x.s {
                     c.limite(45); let (tipo, d) = try await c.leer()
-                    if tipo != "D" { if objeto(Data(d))?.s("t") == "alto" { throw Falla.alto(porElOtro: true) }; throw Falla.red("se esperaban datos") }
+                    if tipo != "D" { let q = objeto(Data(d))?.s("t"); if q == "alto" { throw Falla.alto(porElOtro: true) }; if await pausas(t, q) { continue }; throw Falla.red("se esperaban datos") }
                     guard p + Int64(d.count) <= x.s else { throw Falla.red("datos de más") }
                     try f.write(contentsOf: d); p += Int64(d.count); t.hecho += Int64(d.count); t.medir()
                     if t.cancelado { throw Falla.alto(porElOtro: false) }
                 }
-                guard try await c.leerJson().s("t") == "fin" else { throw Falla.red("faltó el final") }
+                guard try await mensaje().s("t") == "fin" else { throw Falla.red("faltó el final") }
                 try? f.close(); let u = try await des.terminar(q.id, x, t.x, i); await MainActor.run { t.lugares[i] = u }
             }
             try await c.mandar(["t": "listo"]); t.hecho = t.total; await MainActor.run { t.estado = .listo; t.fin = Date(); oyente?.cambio(t) }

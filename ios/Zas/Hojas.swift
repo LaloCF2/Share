@@ -59,15 +59,52 @@ struct SinApp: View {
     @EnvironmentObject var z: Zas; @State private var ips: [String] = []; @State private var copiado = false
     var body: some View {
         NavigationView { ScrollView { VStack(spacing: 18) {
-            Text(z.bandeja.isEmpty ? "El otro escanea y te manda lo que quiera desde su navegador." : "El otro escanea y descarga \(resumen(z.bandeja.map(\.item))). También puede mandarte cosas.").multilineTextAlignment(.center).foregroundStyle(.secondary)
+            Text(z.web.album != nil ? "Que todos escaneen este QR. " + (z.aportes == 0 ? "Aquí vas a ver cuántas fotos llegan." : "Ya llegaron \(z.aportes), y también están en tu iPhone.") : z.bandeja.isEmpty ? "El otro escanea y te manda lo que quiera desde su navegador." : "El otro escanea y descarga \(resumen(z.bandeja.map(\.item))). También puede mandarte cosas.").multilineTextAlignment(.center).foregroundStyle(.secondary)
             if let ip = ips.first { let u = z.web.enlace(ip); let corto = String(u.split(separator: "#")[0])
                 QrV(t: u).frame(maxWidth: 280); Button(copiado ? "Copiado" : corto) { UIPasteboard.general.string = corto; copiado = true; DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiado = false } }.font(.headline)
                 Text("Los dos deben estar en el mismo Wi-Fi, o el otro conectado a tu Punto de acceso personal.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             } else { Text("Ahora mismo no estás en ninguna red. Entra a un Wi-Fi, o enciende tu Punto de acceso personal en Ajustes y que el otro se conecte a él.").multilineTextAlignment(.center) }
-            Text("Al cerrar, la página deja de funcionar. El navegador no puede cifrar: úsalo en una red de confianza.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }.padding(24).frame(maxWidth: 480).frame(maxWidth: .infinity) }.navigationTitle("Sin app").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Cerrar") { z.cerrarWeb() } } } }.navigationViewStyle(.stack)
+            Button(z.web.album != nil ? "Cerrar álbum" : "Cerrar la página", role: .destructive) { z.cerrarWeb() }.font(.body.weight(.semibold))
+            Text("Mientras esté abierta, deja Zas en pantalla. Al cerrar, la página deja de funcionar. El navegador no puede cifrar: úsalo en una red de confianza.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }.padding(24).frame(maxWidth: 480).frame(maxWidth: .infinity) }.navigationTitle(z.web.album?.nombre ?? "Sin app").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Seguir en Zas") { z.webOculta = true } } } }.navigationViewStyle(.stack)
         .task { while !Task.isCancelled { ips = Red.direcciones(); try? await Task.sleep(nanoseconds: 2_000_000_000) } }
     }
+}
+
+struct AlbumV: View {
+    @EnvironmentObject var z: Zas; @State private var n = ""; @Environment(\.dismiss) private var cerrar
+    var body: some View { NavigationView { Form {
+        Section { TextField("Nombre, por ejemplo Cumple de Ana", text: $n) } footer: { Text("Todos escanean un QR, suben sus fotos y se llevan las de los demás. No necesitan la app; lo que suban se guarda también en tu iPhone." + (z.bandeja.isEmpty ? "" : " Empieza con lo que ya elegiste.")) }
+        Section { Button("Abrir el álbum") { cerrar(); let t = n; DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { z.abrirAlbum(t) } } }
+    }.navigationTitle("Álbum entre varios").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { cerrar() } } } }.navigationViewStyle(.stack).media() }
+}
+struct EnlazarV: View {
+    @EnvironmentObject var z: Zas; @State private var dias = 3; @State private var clave = ""; @State private var tope = 0; @Environment(\.dismiss) private var cerrar
+    var body: some View {
+        let l = z.bandeja.filter { $0.url != nil }, no = Enlaces.rechazados(l.map(\.item)), gordo = l.contains { $0.item.s >= 5_000_000_000 }
+        NavigationView { Form {
+            Section { Picker("Se vence en", selection: $dias) { ForEach(1...(gordo ? 3 : 7), id: \.self) { Text($0 == 1 ? "1 día" : "\($0) días").tag($0) } }; Picker("Descargas", selection: $tope) { Text("Sin límite").tag(0); Text("Solo 1").tag(1); ForEach([5, 20, 100], id: \.self) { Text("Hasta \($0)").tag($0) } }; TextField("Contraseña (opcional)", text: $clave).textInputAutocapitalization(.never).disableAutocorrection(true) } footer: { Text((1...3).contains(clave.count) ? "La contraseña lleva mínimo 4 letras o números." : "Se sube a storage.to, un servicio gratis, y se borra solo al vencer. No va cifrado de punta a punta: para algo privado, ponle contraseña.") }
+            if let x = no.first { Text("storage.to no acepta apps ni programas (\(x.corto)). Quítalo para poder crear el enlace.").foregroundStyle(.red) }
+            if l.isEmpty { Text("Agrega al menos un archivo o una foto. Un texto lo puedes mandar directo por mensaje.").foregroundStyle(.red) }
+        }.navigationTitle("Enlace para alguien lejos").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { cerrar() } }
+            ToolbarItem(placement: .confirmationAction) { Button("Crear") { z.crearEnlace(l, dias: gordo ? min(dias, 3) : dias, clave: clave.isEmpty ? nil : clave, tope: tope == 0 ? nil : tope); cerrar() }.disabled(l.isEmpty || !no.isEmpty || (1...3).contains(clave.count)) } } }.navigationViewStyle(.stack).media()
+    }
+}
+struct EnlaceV: View {
+    @EnvironmentObject var z: Zas; let e: Enlace; @State private var copiado = false; @Environment(\.dismiss) private var cerrar
+    var body: some View { NavigationView { ScrollView { VStack(spacing: 18) {
+        Text("\(e.nombre), \(peso(e.bytes)). Funciona hasta el \(e.caduca.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "es"))))\(e.clave ? " y pide la contraseña" : "").").multilineTextAlignment(.center).foregroundStyle(.secondary)
+        QrV(t: e.url).frame(maxWidth: 250); Text(e.url.replacingOccurrences(of: "https://", with: "")).font(.headline).textSelection(.enabled)
+        HStack(spacing: 10) { Button(copiado ? "Copiado" : "Copiar") { UIPasteboard.general.string = e.url; copiado = true }.buttonStyle(Lleno(suave: true)); Button("Compartir") { if let u = URL(string: e.url) { Elegir.mostrar(UIActivityViewController(activityItems: [u], applicationActivities: nil)) } }.buttonStyle(Lleno()) }
+        Button("Borrar ahora", role: .destructive) { z.borrarEnlace(e); cerrar() }
+    }.padding(24).frame(maxWidth: 480).frame(maxWidth: .infinity) }.navigationTitle("Tu enlace está listo").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Listo") { cerrar() } } } }.navigationViewStyle(.stack) }
+}
+struct NimboV: View {
+    @EnvironmentObject var z: Zas; @State private var lugar = "nimbo.local"; @State private var clave = ""; @State private var mal: String?; @State private var va = false; @Environment(\.dismiss) private var cerrar
+    var body: some View { NavigationView { Form {
+        Section { TextField("Dirección", text: $lugar).keyboardType(.URL).textInputAutocapitalization(.never).disableAutocorrection(true); SecureField("Contraseña de Nimbo", text: $clave) } footer: { if let m = mal { Text(m).foregroundColor(.red) } else { Text("Estén en el mismo Wi-Fi. Si nimbo.local no contesta, escribe la dirección que enseña Nimbo, como 192.168.1.5. Lo que mandes queda en Mi nube, carpeta Zas.") } }
+        Section { Button(va ? "Entrando…" : "Conectar") { va = true; mal = nil; Task { do { let n = try await Nimbo.entrar(lugar, clave, z.nombre); z.ponerNimbo(n); z.aviso = "Listo, \(n.nombre) ya aparece en Zas"; cerrar() } catch { mal = error.localizedDescription }; va = false } }.disabled(clave.isEmpty || va) }
+    }.navigationTitle("Conectar con Nimbo").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { cerrar() } } } }.navigationViewStyle(.stack).media() }
 }
 
 struct EscribirV: View {

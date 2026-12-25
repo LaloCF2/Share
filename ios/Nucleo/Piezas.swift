@@ -6,7 +6,7 @@ extension Color {
 }
 /// Cada aparato tiene su color, sacado de su id: el mismo que se ve en Android.
 func sabor(_ id: String) -> Color { [Color(0xD3224C), Color(0xE08A00), Color(0x4F9A14), Color(0x0D7FC4), Color(0x7447D1), Color(0x00897B)][Int(Int(id.prefix(6), radix: 16) ?? 0) % 6] }
-func iconoTipo(_ t: String) -> String { ["iphone": "iphone", "ipad": "ipad", "tablet": "ipad.landscape", "pc": "laptopcomputer", "mac": "laptopcomputer", "web": "globe"][t] ?? "candybarphone" }
+func iconoTipo(_ t: String) -> String { ["iphone": "iphone", "ipad": "ipad", "tablet": "ipad.landscape", "pc": "laptopcomputer", "mac": "laptopcomputer", "web": "globe", "nube": "cloud.fill", "enlace": "link"][t] ?? "candybarphone" }
 func iconoClase(_ c: String) -> String { ["foto": "photo", "video": "film", "app": "app.badge", "contacto": "person.crop.circle", "texto": "text.alignleft", "enlace": "link", "lugar": "mappin.and.ellipse", "wifi": "wifi"][c] ?? "doc" }
 
 extension View {

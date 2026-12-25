@@ -31,7 +31,9 @@ struct Raiz: View {
         .preferredColorScheme(tema == 1 ? .light : tema == 2 ? .dark : nil)
         .overlay(alignment: .top) { Aviso() }
         .overlay { capa }
-        .sheet(isPresented: Binding(get: { z.webAbierta }, set: { if !$0 { z.cerrarWeb() } })) { SinApp().environmentObject(z).tint(.jamaica) }
+        .overlay { CapaVuelos() }
+        .sheet(isPresented: Binding(get: { z.webAbierta && !z.webOculta }, set: { if !$0 && z.webAbierta { z.webOculta = true } })) { SinApp().environmentObject(z).tint(.jamaica) }
+        .background(EmptyView().sheet(item: $z.enlaceListo) { EnlaceV(e: $0).environmentObject(z).tint(.jamaica) })
         .background(EmptyView().sheet(item: $z.redManual) { RedManualV(red: $0).tint(.jamaica) })
         .background(EmptyView().fullScreenCover(isPresented: Binding(get: { !bienvenido }, set: { _ in })) { Bienvenida { bienvenido = true; z.bienvenido() }.environmentObject(z) })
     }

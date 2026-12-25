@@ -108,6 +108,8 @@ final class Canal: @unchecked Sendable {
     static let bloque = 256 * 1024, maximo = 4 * 1024 * 1024
     static let magia = Data("ZAS1".utf8)
     let con: NWConnection, llaveOtro: Data, pin: String
+    /// Qué versión del idioma habla el otro. La 2 sabe pausar.
+    var version = 1
     var idOtro: String { Llave.idDe(llaveOtro) }
     private let kEnv: SymmetricKey, kRec: SymmetricKey; private var nEnv: UInt64 = 0, nRec: UInt64 = 0
     private let candado = NSLock(), turno = Turno(); private var reloj: DispatchWorkItem?

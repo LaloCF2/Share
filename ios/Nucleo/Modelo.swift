@@ -71,6 +71,11 @@ final class Traspaso: ObservableObject, Identifiable, @unchecked Sendable {
     var inicio: Date?, fin: Date?
     // Estos cambian mil veces por segundo: las pantallas los leen cada décima
     var hecho: Int64 = 0, velocidad: Int64 = 0, cancelado = false
+    /// Cualquiera de los dos puede pausar; sigue cuando los dos quieren.
+    var pausaMia = false, pausaOtro = false, encargo = false
+    var pausado: Bool { estado == .pasando && (pausaMia || pausaOtro) }
+    var quieto: Bool { pausaMia || pausaOtro }
+    var sabePausar: Bool { estado == .pasando && (encargo || (canal?.version ?? 0) >= 2) }
     var canal: Canal?
     private var marcaT = Date.distantPast, marcaN: Int64 = 0
 

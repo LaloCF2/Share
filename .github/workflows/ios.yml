@@ -25,7 +25,7 @@ jobs:
       - name: Armar el IPA
         run: |
           mkdir -p /tmp/ipa/Payload salida && cp -R /tmp/d/Build/Products/Release-iphoneos/Zas.app /tmp/ipa/Payload/ && A=/tmp/ipa/Payload/Zas.app
-          ls $A $A/PlugIns; ldid -S $A/PlugIns/ZasCompartir.appex/ZasCompartir; ldid -Sios/permisos.plist $A/Zas; ldid -e $A/Zas | grep -c Hotspot
+          ls $A $A/PlugIns; for x in ZasCompartir ZasAvance; do ldid -S $A/PlugIns/$x.appex/$x; done; ldid -Sios/permisos.plist $A/Zas; ldid -e $A/Zas | grep -c Hotspot
           (cd /tmp/ipa && zip -qry9 "$GITHUB_WORKSPACE/salida/Zas.ipa" Payload); ls -la salida
       - uses: actions/upload-artifact@v4
         with: { name: 'Zas-ipa-${{ matrix.mac }}', path: salida/Zas.ipa }

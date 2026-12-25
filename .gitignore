@@ -7,3 +7,4 @@ local.properties
 ios/*.xcodeproj
 ios/Zas/Info.plist
 ios/Extension/Info.plist
+ios/Avance/Info.plist
