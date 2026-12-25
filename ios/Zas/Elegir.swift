@@ -18,7 +18,7 @@ import UniformTypeIdentifiers
         var c = PHPickerConfiguration(); c.selectionLimit = 100; c.filter = .any(of: [.images, .videos]); c.preferredAssetRepresentationMode = UserDefaults.standard.bool(forKey: "compatible") ? .compatible : .current
         let v = PHPickerViewController(configuration: c), d = Fotos(f); guarda = d; v.delegate = d; mostrar(v)
     }
-    private final class Fotos: NSObject, PHPickerViewControllerDelegate { let f: ([Fuente]) -> Void; init(_ f: @escaping ([Fuente]) -> Void) { self.f = f }
+    @MainActor private final class Fotos: NSObject, PHPickerViewControllerDelegate { let f: ([Fuente]) -> Void; init(_ f: @escaping ([Fuente]) -> Void) { self.f = f }
         func picker(_ p: PHPickerViewController, didFinishPicking r: [PHPickerResult]) { p.dismiss(animated: true); guard !r.isEmpty else { return }; if r.count > 3 { Zas.yo.aviso = "Preparando \(r.count) elementos…" }
             Task { var l: [Fuente] = []; for x in r { if let q = await Fotos.traer(x.itemProvider) { l.append(q) } }; if l.isEmpty { Zas.yo.aviso = "No se pudo leer" }; f(l) } }
         static func traer(_ p: NSItemProvider) async -> Fuente? {
@@ -29,11 +29,11 @@ import UniformTypeIdentifiers
         } }
 
     static func archivos(_ f: @escaping ([Fuente]) -> Void) { let v = UIDocumentPickerViewController(forOpeningContentTypes: [.item, .folder]), d = Archivos(f); v.allowsMultipleSelection = true; guarda = d; v.delegate = d; mostrar(v) }
-    private final class Archivos: NSObject, UIDocumentPickerDelegate { let f: ([Fuente]) -> Void; init(_ f: @escaping ([Fuente]) -> Void) { self.f = f }
+    @MainActor private final class Archivos: NSObject, UIDocumentPickerDelegate { let f: ([Fuente]) -> Void; init(_ f: @escaping ([Fuente]) -> Void) { self.f = f }
         func documentPicker(_ c: UIDocumentPickerViewController, didPickDocumentsAt u: [URL]) { Task { let l = await Task.detached { u.flatMap { x -> [Fuente] in let a = x.startAccessingSecurityScopedResource(); defer { if a { x.stopAccessingSecurityScopedResource() } }; return (try? x.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true ? Fuente.carpeta(x) : [Fuente.archivo(x)].compactMap { $0 } } }.value; if l.isEmpty { Zas.yo.aviso = "No se pudo leer" }; f(l) } } }
 
     static func contacto(_ f: @escaping ([Fuente]) -> Void) { let v = CNContactPickerViewController(), d = Contacto(f); guarda = d; v.delegate = d; mostrar(v) }
-    private final class Contacto: NSObject, CNContactPickerDelegate { let f: ([Fuente]) -> Void; init(_ f: @escaping ([Fuente]) -> Void) { self.f = f }
+    @MainActor private final class Contacto: NSObject, CNContactPickerDelegate { let f: ([Fuente]) -> Void; init(_ f: @escaping ([Fuente]) -> Void) { self.f = f }
         func contactPicker(_ p: CNContactPickerViewController, didSelect l: [CNContact]) { f(l.compactMap { c in
             var x = c; if !c.areKeysAvailable([CNContactVCardSerialization.descriptorForRequiredKeys()]) { let m = CNMutableContact(); m.givenName = c.givenName; m.familyName = c.familyName; m.phoneNumbers = c.phoneNumbers; if c.isKeyAvailable(CNContactEmailAddressesKey) { m.emailAddresses = c.emailAddresses }; x = m }
             guard let d = try? CNContactVCardSerialization.data(with: [x]) else { return nil }; let n = CNContactFormatter.string(from: x, style: .fullName) ?? "Contacto"; let u = Elegir.cache(Item.limpiar(n.replacingOccurrences(of: "/", with: " ")) + ".vcf"); try? d.write(to: u); return Fuente.archivo(u, clase: "contacto") }) } }
@@ -44,7 +44,7 @@ import UniformTypeIdentifiers
         if p.hasImages, let i = p.image, let d = i.pngData() { let u = cache("Imagen copiada.png"); try? d.write(to: u); f([Fuente.archivo(u)].compactMap { $0 }) } else if let t = p.string ?? p.url?.absoluteString, !t.isEmpty { f([Fuente.texto(t)]) } else { Zas.yo.aviso = "No hay nada copiado" } }
 
     static func lugar(_ f: @escaping ([Fuente]) -> Void) { let l = Lugar(f); guarda = l; l.empezar() }
-    private final class Lugar: NSObject, CLLocationManagerDelegate { let f: ([Fuente]) -> Void, m = CLLocationManager(); var ya = false; init(_ f: @escaping ([Fuente]) -> Void) { self.f = f }
+    @MainActor private final class Lugar: NSObject, CLLocationManagerDelegate { let f: ([Fuente]) -> Void, m = CLLocationManager(); var ya = false; init(_ f: @escaping ([Fuente]) -> Void) { self.f = f }
         func empezar() { m.delegate = self; m.desiredAccuracy = kCLLocationAccuracyNearestTenMeters; if m.authorizationStatus == .notDetermined { m.requestWhenInUseAuthorization() } }
         func locationManagerDidChangeAuthorization(_ m: CLLocationManager) { switch m.authorizationStatus { case .authorizedWhenInUse, .authorizedAlways: Zas.yo.aviso = "Buscando dónde estás…"; m.requestLocation(); case .denied, .restricted: Zas.yo.aviso = "Permite la ubicación en Ajustes para mandar dónde estás"; default: break } }
         func locationManager(_ m: CLLocationManager, didUpdateLocations l: [CLLocation]) { guard !ya, let x = l.last else { return }; ya = true; f([Fuente(item: Item(n: "Ubicación", c: "lugar", v: String(format: "%.6f,%.6f", locale: Locale(identifier: "en_US_POSIX"), x.coordinate.latitude, x.coordinate.longitude)))]) }
@@ -77,6 +77,6 @@ import UniformTypeIdentifiers
             let v = QLPreviewController(), d = Vista(u); Elegir.guarda = d; v.dataSource = d; Elegir.mostrar(v)
         }
     }
-    private final class Vista: NSObject, QLPreviewControllerDataSource { let u: URL; init(_ u: URL) { self.u = u }; func numberOfPreviewItems(in c: QLPreviewController) -> Int { 1 }; func previewController(_ c: QLPreviewController, previewItemAt i: Int) -> QLPreviewItem { u as NSURL } }
+    @MainActor private final class Vista: NSObject, QLPreviewControllerDataSource { let u: URL; init(_ u: URL) { self.u = u }; func numberOfPreviewItems(in c: QLPreviewController) -> Int { 1 }; func previewController(_ c: QLPreviewController, previewItemAt i: Int) -> QLPreviewItem { u as NSURL } }
     static func compartir(_ r: Registro) { let a: [Any] = r.lugares.sorted { $0.key < $1.key }.compactMap { Guardado.url($0.value) } + r.items.filter { $0.c != "wifi" }.compactMap(\.v); if a.isEmpty { Zas.yo.aviso = "Está en la app Fotos" } else { Elegir.mostrar(UIActivityViewController(activityItems: a, applicationActivities: nil)) } }
 }

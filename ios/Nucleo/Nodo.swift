@@ -56,7 +56,7 @@ final class Nodo: @unchecked Sendable {
     func apagar() { cola.async { self.puerta?.stateUpdateHandler = nil; self.puerta?.cancel(); self.puerta = nil } }
     private func servicio() -> NWListener.Service {
         var t = NWTXTRecord(); t["i"] = yo.id; t["n"] = String(nombre().prefix(40)); t["k"] = tipo
-        return .init(name: "Zas-" + yo.id.prefix(12), type: "_zas._tcp", txtRecord: t)
+        return .init(name: "Zas-" + String(yo.id.prefix(12)), type: "_zas._tcp", txtRecord: t)
     }
 
     private func atender(_ c: NWConnection) async {
@@ -117,7 +117,7 @@ final class Nodo: @unchecked Sendable {
         await MainActor.run { t.estado = .pasando; if t.inicio == nil { t.inicio = Date() }; oyente?.cambio(t) }
         c.limite(0)
         // Mientras se manda, alguien escucha por si el otro cancela o avisa que ya acabó
-        let fin = Task { () throws -> Void in while true { if try await c.leerJson().s("t") == "listo" { return } } }
+        let fin = Task { () async throws -> Void in while true { if try await c.leerJson().s("t") == "listo" { return } } }
         do {
             for (i, x) in f.enumerated() where !x.item.enOferta {
                 var p = inicia(i); if p == x.item.s && p > 0 { continue }
@@ -180,14 +180,14 @@ final class Nodo: @unchecked Sendable {
             let mini = o.s("mini").flatMap { $0.count < 60000 ? $0 : nil }
             let t = previo ?? Traspaso(x: o.s("x") ?? azar(8).hex, envia: false, con: q, items: items, mini: mini); tr = t; t.canal = c
             var sola: Bool? = previo != nil || pase == t.total ? true : nil
-            if sola == nil { sola = await MainActor.run { self.oyente?.decidir(q.id) ?? nil } }
+            if sola == nil { sola = await MainActor.run { () -> Bool? in if let o = self.oyente { return o.decidir(q.id) }; return nil } }
             await MainActor.run { t.pin = c.pin }
             if sola == false { try await c.mandar(["t": "no", "por": "rechazo"]); try? await Task.sleep(nanoseconds: 100_000_000); c.cerrar(); return }
             var primero: Task<Obj, Error>?
             if sola == nil {
                 let e = Entrante(t); ent = e; await MainActor.run { t.estado = .esperando; oyente?.oferta(e) }
                 // Se sigue escuchando: si el que manda se arrepiente, la pregunta se quita sola
-                c.limite(0); let p = Task { () throws -> Obj in do { return try await c.leerJson() } catch { e.responder(false); throw error } }; primero = p
+                c.limite(0); let p = Task { () async throws -> Obj in do { return try await c.leerJson() } catch { e.responder(false); throw error } }; primero = p
                 DispatchQueue.global().asyncAfter(deadline: .now() + 170) { e.responder(false) }
                 let si = await e.esperar(); await MainActor.run { oyente?.ofertaTerminada(e) }; ent = nil
                 if !si { try? await c.mandar(["t": "no", "por": "rechazo"]); try? await Task.sleep(nanoseconds: 150_000_000); c.cerrar(); return }

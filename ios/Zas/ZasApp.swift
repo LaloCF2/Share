@@ -61,6 +61,6 @@ enum Prueba {
     static func preparar() { let e = ProcessInfo.processInfo.environment
         if e["ZAS_LISTO"] == "1" { UserDefaults.standard.set(true, forKey: "bienvenido"); UserDefaults.standard.set("iPhone de prueba", forKey: "nombre"); UserDefaults.standard.set(false, forKey: "fotos") }
         if let a = e["ZAS_ARCHIVOS"] { Task { @MainActor in Zas.yo.bandeja = a.split(separator: ":").compactMap { Fuente.archivo(URL(fileURLWithPath: String($0))) } } }
-        if let u = e["ZAS_CONECTAR"].flatMap(URL.init) { Task { @MainActor in try? await Task.sleep(nanoseconds: 2_000_000_000); Zas.yo.conectar(u) } } }
+        if let u = e["ZAS_CONECTAR"].flatMap({ URL(string: $0) }) { Task { @MainActor in try? await Task.sleep(nanoseconds: 2_000_000_000); Zas.yo.conectar(u) } } }
 }
 #endif

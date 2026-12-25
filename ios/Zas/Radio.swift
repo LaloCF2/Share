@@ -68,6 +68,7 @@ final class Enlace: NSObject, CBPeripheralDelegate {
     @MainActor private func paso(_ seg: Double, _ f: () -> Void) async throws -> Data {
         try await withCheckedThrowingContinuation { k in if sigue != nil { k.resume(throwing: Falla.puente("El Bluetooth está ocupado")); return }; turno += 1; let t = turno; sigue = k; f(); DispatchQueue.main.asyncAfter(deadline: .now() + seg) { [weak self] in if self?.turno == t { self?.fin(.failure(Falla.puente("El otro aparato no contestó por Bluetooth"))) } } }
     }
+    private func dar(_ e: Error?, _ d: Data?) { if let e = e { fin(.failure(e)) } else { fin(.success(d ?? Data())) } }
     private func fin(_ r: Result<Data, Error>) { let k = sigue; sigue = nil; k?.resume(with: r) }
     func fallo() { fin(.failure(Falla.puente("Se cortó el Bluetooth. Acérquense un poco más"))) }
     @MainActor func abrir(_ f: () -> Void) async throws { _ = try await paso(15, f) }
@@ -75,9 +76,9 @@ final class Enlace: NSObject, CBPeripheralDelegate {
     @MainActor func leer(_ u: CBUUID) async throws -> Obj { guard let x = car(u) else { throw Falla.puente("El otro aparato no contestó por Bluetooth") }; guard let o = objeto(try await paso(8, { p.readValue(for: x) })) else { throw Falla.puente("El otro aparato no contestó por Bluetooth") }; return o }
     @MainActor func escribir(_ o: Obj) async throws { guard let x = car(Radio.buzonU) else { throw Falla.puente("El otro aparato no contestó por Bluetooth") }; _ = try await paso(10) { p.writeValue(json(o), for: x, type: .withResponse) } }
     func peripheral(_ p: CBPeripheral, didDiscoverServices e: Error?) { if let s = p.services?.first(where: { $0.uuid == Radio.servicio }) { p.discoverCharacteristics(nil, for: s) } else { fallo() } }
-    func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error e: Error?) { fin(e.map { .failure($0) } ?? .success(Data())) }
-    func peripheral(_ p: CBPeripheral, didUpdateValueFor x: CBCharacteristic, error e: Error?) { fin(e.map { .failure($0) } ?? .success(x.value ?? Data())) }
-    func peripheral(_ p: CBPeripheral, didWriteValueFor x: CBCharacteristic, error e: Error?) { fin(e.map { .failure($0) } ?? .success(Data())) }
+    func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error e: Error?) { dar(e, nil) }
+    func peripheral(_ p: CBPeripheral, didUpdateValueFor x: CBCharacteristic, error e: Error?) { dar(e, x.value) }
+    func peripheral(_ p: CBPeripheral, didWriteValueFor x: CBCharacteristic, error e: Error?) { dar(e, nil) }
 }
 
 /// Entrar a la red directa que armó el Android.

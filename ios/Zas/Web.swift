@@ -45,7 +45,7 @@ final class Web: @unchecked Sendable {
             let n = f.item.corto.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "archivo"; var mas = ["Accept-Ranges: bytes", "Content-Disposition: attachment; filename*=UTF-8''\(n)"]; if parcial { mas.append("Content-Range: bytes \(a)-\(z)/\(total)") }
             let m = f.item.m.range(of: "^[\\w.+-]+/[\\w.+-]+$", options: .regularExpression) != nil ? f.item.m : "application/octet-stream"
             try await Red.escribir(c, cabeza(parcial ? "206 Partial Content" : "200 OK", m, z - a + 1, mas)); if met == "HEAD" { return }
-            let t = a == 0 ? await empezar(Traspaso(x: azar(8).hex, envia: true, con: Web.navegador, items: [f.item])) : nil
+            var t: Traspaso?; if a == 0 { t = await empezar(Traspaso(x: azar(8).hex, envia: true, con: Web.navegador, items: [f.item])) }
             do {
                 let ace = (f.raiz ?? url).startAccessingSecurityScopedResource(); defer { if ace { (f.raiz ?? url).stopAccessingSecurityScopedResource() } }
                 let e = try FileHandle(forReadingFrom: url); defer { try? e.close() }; try e.seek(toOffset: UInt64(a)); var q = z - a + 1

@@ -19,7 +19,7 @@ struct Compartir: View {
         .sheet(item: $detalle) { Detalle(e: $0).environmentObject(z) }
         .sheet(item: $para) { e in NavigationView { ScrollView { Opciones(para: e) { para = nil }.padding(20) }.navigationTitle("Para \(e.nombre)").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { para = nil } } } }.navigationViewStyle(.stack).environmentObject(z).media() }
     }
-    private var enCurso: [Traspaso] { _ = z.pulso; return z.traspasos.filter { t in if t.estado == .esperando && !t.envia { return false }; if t.estado.vivo { return true }; return Date().timeIntervalSince(t.fin ?? .distantPast) < 9 && !(t.estado == .listo && t.envia) }.suffix(3) }
+    private var enCurso: [Traspaso] { _ = z.pulso; return Array(z.traspasos.filter { t in if t.estado == .esperando && !t.envia { return false }; if t.estado.vivo { return true }; return Date().timeIntervalSince(t.fin ?? .distantPast) < 9 && !(t.estado == .listo && t.envia) }.suffix(3)) }
 
     /// Igual que la hoja de compartir: arriba lo que se manda, abajo a quién.
     private var bandeja: some View {
