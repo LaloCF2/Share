@@ -20,7 +20,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -106,11 +105,15 @@ import com.lalocf.zas.core.*
     val radar = rememberInfiniteTransition(label = "radar"); val o by radar.animateFloat(0f, 1f, infiniteRepeatable(tween(3600, easing = LinearEasing)), label = "o")
     BoxWithConstraints(mod.fillMaxWidth()) {
         if (l.isEmpty()) {
-            val col = cs.primary
-            Canvas(Modifier.fillMaxSize()) { val ce = Offset(size.width / 2, size.height * .46f); for (i in 0..2) { val q = (o + i / 3f) % 1f; drawCircle(col.copy(alpha = .28f * (1 - q)), size.minDimension * (.1f + .42f * q), ce, style = Stroke(2.dp.toPx())) } }
-            Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Tu aparato en medio, buscando; el texto va abajo para que los aros no lo crucen
+            val col = sabor(Zas.nodo.yo.id); val bajito = maxHeight < 260.dp
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Box(Modifier.size(if (bajito) 110.dp else minOf(maxWidth, maxHeight - 110.dp, 300.dp)), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize()) { for (i in 0..2) { val q = (o + i / 3f) % 1f; drawCircle(col.copy(alpha = .45f * (1 - q)), size.minDimension * (.17f + .33f * q), style = Stroke(2.dp.toPx())) } }
+                    Vaso(Zas.nodo.yo.id, Zas.tipo, -1f, false, false, Modifier.fillMaxSize(if (bajito) .5f else .3f))
+                }
                 Text("Buscando aparatos cerca", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                Text("Abre Zas en el otro aparato. Si no lo tiene, usa “Sin app”.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
+                Text("Abre Zas en el otro aparato. Si no lo tiene, usa “Sin app”.", Modifier.padding(horizontal = 24.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
                 Faltantes()
             }
         } else FlowRow(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp), horizontalArrangement = Arrangement.Center, verticalArrangement = Arrangement.Center) {
@@ -118,10 +121,11 @@ import com.lalocf.zas.core.*
                 var listo by remember { mutableStateOf(false) }; LaunchedEffect(Unit) { listo = true }; val s by animateFloatAsState(if (listo) 1f else .4f, spring(.55f, 260f), label = "entra")
                 @Suppress("UNUSED_EXPRESSION") Zas.pulso
                 val t = Zas.traspasos.lastOrNull { (it.con.id.take(12) == e.clave) && (it.estado.vivo || System.currentTimeMillis() - it.fin < 2600) }
-                Column(Modifier.width(132.dp).padding(6.dp).graphicsLayer { scaleX = s; scaleY = s; alpha = s }.hundir(RoundedCornerShape(30.dp), largo = { h.performHapticFeedback(HapticFeedbackType.LongPress); abrir(Hoja.Aparato(e)) }) {
+                val lado = if (l.size <= 2) 124.dp else 92.dp
+                Column(Modifier.width(lado + 44.dp).padding(6.dp).graphicsLayer { scaleX = s; scaleY = s; alpha = s }.hundir(RoundedCornerShape(30.dp), largo = { h.performHapticFeedback(HapticFeedbackType.LongPress); abrir(Hoja.Aparato(e)) }) {
                     if (Zas.bandeja.isEmpty()) abrir(Hoja.Elegir(e)) else { if (Zas.ajustes.vibrar) h.performHapticFeedback(HapticFeedbackType.LongPress); Zas.enviar(e, Zas.bandeja.toList()) }
                 }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Vaso(e.id, e.tipo, if (t != null && (t.estado == Estado.PASANDO || t.estado == Estado.LISTO)) t.fraccion else -1f, t != null && (t.estado == Estado.CONECTANDO || t.estado == Estado.ESPERANDO), t?.estado == Estado.LISTO, Modifier.size(92.dp))
+                    Vaso(e.id, e.tipo, if (t != null && (t.estado == Estado.PASANDO || t.estado == Estado.LISTO)) t.fraccion else -1f, t != null && (t.estado == Estado.CONECTANDO || t.estado == Estado.ESPERANDO), t?.estado == Estado.LISTO, Modifier.size(lado))
                     Spacer(Modifier.height(6.dp)); Text(e.nombre.ifEmpty { "Zas" }, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(when { t == null -> if (e.porRed || e.porQr) "Mismo Wi-Fi" else "Por Bluetooth"; t.estado == Estado.CONECTANDO -> "Conectando"; t.estado == Estado.ESPERANDO -> "Esperando"; t.estado == Estado.PASANDO -> "${(t.fraccion * 100).toInt()} %"; t.estado == Estado.LISTO -> "Listo"; else -> "No pasó" }, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                 }

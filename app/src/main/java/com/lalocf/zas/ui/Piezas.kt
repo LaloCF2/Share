@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -118,7 +119,9 @@ fun iconoClase(c: String): ImageVector = when (c) { "foto" -> Icons.Rounded.Imag
         fin?.invoke()
     }
 }
-@Composable fun Interruptor(titulo: String, detalle: String?, v: Boolean, f: (Boolean) -> Unit) = Renglon(null, titulo, detalle, fin = { Switch(v, null) }) { f(!v) }
+@Composable fun Interruptor(titulo: String, detalle: String?, v: Boolean, f: (Boolean) -> Unit) = Row(Modifier.toggleable(v, role = Role.Switch, onValueChange = f).fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.weight(1f)) { Text(titulo, style = MaterialTheme.typography.bodyLarge); if (detalle != null) Text(detalle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }; Switch(v, null)
+}
 @Composable fun Raya() = HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
 @Composable fun Grande(t: String, mod: Modifier = Modifier, suave: Boolean = false, activo: Boolean = true, f: () -> Unit) {

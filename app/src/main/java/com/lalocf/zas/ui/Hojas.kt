@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -84,7 +86,7 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
                 Text("Apps", Modifier.padding(start = 4.dp, bottom = 10.dp), style = MaterialTheme.typography.headlineSmall)
                 OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), placeholder = { Text("Buscar") }, singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = CircleShape)
                 LazyColumn(Modifier.weight(1f).padding(vertical = 8.dp)) { items(l?.filter { it.nombre.contains(q, true) } ?: emptyList(), { it.paquete }) { a -> val si = a in e
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { if (si) e.remove(a) else e.add(a) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).toggleable(si, role = Role.Checkbox) { if (si) e.remove(a) else e.add(a) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         var ic by remember(a.paquete) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
                         LaunchedEffect(a.paquete) { Zas.fondo.execute { val b = try { val d = c.packageManager.getApplicationIcon(a.paquete); android.graphics.Bitmap.createBitmap(120, 120, android.graphics.Bitmap.Config.ARGB_8888).also { d.setBounds(0, 0, 120, 120); d.draw(android.graphics.Canvas(it)) }.asImageBitmap() } catch (_: Exception) { null }; Zas.principal.post { ic = b } } }
                         Box(Modifier.size(46.dp)) { ic?.let { Image(it, null, Modifier.fillMaxSize()) } }
@@ -139,7 +141,7 @@ private fun android.content.Context.mainExecutorCompat() = androidx.core.content
         else t.items.firstOrNull { it.c == "texto" || it.c == "enlace" }?.let { Text(it.v ?: "", Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh).padding(18.dp), maxLines = 6, overflow = TextOverflow.Ellipsis) }
         Text(resumen(t.items) + (if (t.total > 0) ", ${peso(t.total)}" else ""), Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleMedium)
         Text("Código ${t.pin}. Debe ser igual en el otro aparato.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-        Row(Modifier.padding(vertical = 10.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable { siempre = !siempre }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(siempre, null, Modifier.padding(horizontal = 6.dp)); Text("Aceptar siempre lo que mande ${t.con.nombre}", Modifier.padding(start = 8.dp)) }
+        Row(Modifier.padding(vertical = 10.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).toggleable(siempre, role = Role.Checkbox) { siempre = it }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(siempre, null, Modifier.padding(horizontal = 6.dp)); Text("Aceptar siempre lo que mande ${t.con.nombre}", Modifier.padding(start = 8.dp)) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Grande("Rechazar", Modifier.weight(1f), suave = true) { di(false) }; Grande("Aceptar", Modifier.weight(1f)) { di(true) } }
     }
 }
