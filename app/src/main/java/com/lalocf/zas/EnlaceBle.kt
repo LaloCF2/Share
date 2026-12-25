@@ -57,8 +57,8 @@ class EnlaceBle(c: Context, private val d: BluetoothDevice) : Closeable {
         if (android.os.Build.VERSION.SDK_INT < 29) throw IOException("este Android no sabe mandar por Bluetooth")
         g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
         try { g.setPreferredPhy(BluetoothDevice.PHY_LE_2M_MASK, BluetoothDevice.PHY_LE_2M_MASK, BluetoothDevice.PHY_OPTION_NO_PREFERRED) } catch (_: Exception) {}
-        val s = d.createInsecureL2capChannel(psm); val reloj = Zas.fondo.submit { try { Thread.sleep(12_000); s.close() } catch (_: Exception) {} }
-        try { s.connect() } catch (e: IOException) { try { s.close() } catch (_: IOException) {}; throw IOException("no abrió el tubo de Bluetooth: ${e.message}") } finally { reloj.cancel(true) }
+        val s = d.createInsecureL2capChannel(psm); val reloj = kotlin.concurrent.thread(isDaemon = true) { try { Thread.sleep(12_000); s.close() } catch (_: Exception) {} }
+        try { s.connect() } catch (e: IOException) { try { s.close() } catch (_: IOException) {}; throw IOException("no abrió el tubo de Bluetooth: ${e.message}") } finally { reloj.interrupt() }
         return Tubo(s.inputStream, s.outputStream) { try { s.close() } catch (_: IOException) {}; close() }
     }
     override fun close() { try { g.disconnect() } catch (_: Exception) {}; try { g.close() } catch (_: Exception) {} }

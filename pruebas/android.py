@@ -22,7 +22,7 @@ open('/tmp/envia/grande.bin', 'wb').write(os.urandom(80_000_000)); open('/tmp/en
 os.environ['ZAS_LLAVE'] = '/tmp/llave'
 def otro(): return subprocess.Popen(['java', '-jar', JAR, 'recibir', '/tmp/recibe'], stdout=open('/tmp/compa.txt', 'a'), stderr=subprocess.STDOUT, env={**os.environ, 'ZAS_LLAVE': '/tmp/llave-compu'})
 compa = otro(); sh('adb forward tcp:49900 tcp:48900')
-def mandar(*a, nombre='Laptop de Ana'): return subprocess.Popen(['java', '-jar', JAR, 'mandar', '127.0.0.1:49900', *a], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, 'ZAS_NOMBRE': nombre})
+def mandar(*a, nombre='Laptop de Ana'): sh('adb forward tcp:49900 tcp:48900'); return subprocess.Popen(['java', '-jar', JAR, 'mandar', '127.0.0.1:49900', *a], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, 'ZAS_NOMBRE': nombre})
 
 d = u2.connect(); d.implicitly_wait(12); adb('settings put system font_scale 1.0'); d.app_start(PK)
 def toca(t, s=12, parte=False):
@@ -36,7 +36,7 @@ def baja(t):
 ver('abre', d(text='Empezar').wait(timeout=40)); foto('bienvenida'); toca('Empezar'); time.sleep(2)
 for t in ('Allow', 'While using the app', 'Permitir'):
     if d(text=t).exists: d(text=t).click(); time.sleep(1)
-ver('inicio', d(textContains='Buscando aparatos').wait(timeout=15)); foto('inicio')
+ver('inicio', d(textContains='¿Qué quieres mandar?').wait(timeout=15)); foto('inicio')
 ver('el servicio queda atento', 'Servicio' in adb(f'dumpsys activity services {PK}'))
 
 adb("am start -a android.intent.action.VIEW -d 'zas://conectar?h=10.0.2.2&p=48900'"); ver('aparece el otro aparato', d(text='Compu de prueba').wait(timeout=20)); time.sleep(4); foto('con-aparato')
@@ -57,7 +57,7 @@ d(description='Quitar todo').click(); toca('Texto'); d(className='android.widget
 
 p = mandar('/tmp/envia/foto.png', '/tmp/envia/grande.bin', 'texto:Hola desde la laptop'); ver('pregunta antes de recibir', d(textContains='quiere mandarte algo').wait(timeout=25)); foto('oferta'); toca('Aceptar'); time.sleep(.4); foto('recibiendo')
 o, _ = p.communicate(timeout=90); ver('recibe tres cosas', p.returncode == 0, o[-600:]); print('     ', o.strip().splitlines()[-1]); foto('llego')
-sh('adb pull /sdcard/Download/Zas/grande.bin /tmp/vuelta.bin'); ver('llegó idéntico', os.path.exists('/tmp/vuelta.bin') and md5('/tmp/vuelta.bin') == md5('/tmp/envia/grande.bin'), adb('ls -laR /sdcard/Download/Zas /sdcard/Pictures/Zas'))
+q = subprocess.run('adb pull /sdcard/Download/Zas/grande.bin /tmp/vuelta.bin', shell=True, capture_output=True, text=True); print('     ', (q.stdout + q.stderr).strip()[-200:]); ver('llegó idéntico', os.path.exists('/tmp/vuelta.bin') and md5('/tmp/vuelta.bin') == md5('/tmp/envia/grande.bin'), adb('ls -laR /sdcard/Download/Zas /sdcard/Pictures/Zas'))
 ver('la foto cae en la galería', 'foto' in adb('ls /sdcard/Pictures/Zas' if API >= 29 else 'ls /sdcard/Download/Zas'))
 p = mandar('/tmp/envia/otro.bin'); toca('Rechazar', 25); p.communicate(timeout=30); ver('rechaza', p.returncode == 1 and 'otro' not in adb('ls /sdcard/Download/Zas'))
 d.press('home'); time.sleep(2); p = mandar('/tmp/envia/otro.bin', nombre='Compu del cuarto'); time.sleep(3); d.open_notification(); time.sleep(1); foto('aviso')
@@ -91,8 +91,7 @@ if i and API >= 30:
 # Ubicar y sonar
 d(description='Ubicar aparatos').click(); ver('lista para ubicar', d(text='Está cerca').wait(timeout=8)); foto('aparatos'); d(text='Compu de prueba').click(); ver('abre ubicar', d(text='Hacer sonar').wait(timeout=8)); time.sleep(1); foto('ubicar')
 d(text='Hacer sonar').click(); ver('hace sonar al otro', d(text='Dejar de sonar').wait(timeout=12) and 'SUENA' in open('/tmp/compa.txt').read()); foto('sonando'); d(text='Dejar de sonar').click(); time.sleep(2); ver('lo calla', 'CALLO' in open('/tmp/compa.txt').read())
-if not d(text='Probar la conexión').exists: d(scrollable=True).scroll.toEnd()
-toca('Probar la conexión'); ver('prueba la conexión', d(textContains='mismo Wi-Fi').wait(timeout=20)); time.sleep(1); d(scrollable=True).scroll.toEnd(); foto('probar'); d.press('back'); time.sleep(1)
+toca('Probar la conexión'); ver('prueba la conexión', d(textContains='mismo Wi-Fi').wait(timeout=20)); time.sleep(1); d.swipe_ext('up', .7); foto('probar'); d.press('back'); time.sleep(1)
 def sonar(): return subprocess.Popen(['java', '-jar', JAR, 'sonar', '127.0.0.1:49900', '20'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, 'ZAS_NOMBRE': 'Laptop de Ana'})
 p = sonar(); o, _ = p.communicate(timeout=40); ver('sin confianza no suena', 'TIMBRE no' in o, o[-300:])
 p = mandar('texto:confía en mí'); d(textContains='Aceptar siempre').wait(timeout=20); d(textContains='Aceptar siempre').click(); toca('Aceptar'); p.communicate(timeout=30)
