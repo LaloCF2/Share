@@ -3,19 +3,25 @@ import SwiftUI
 
 /// Como la pregunta de AirDrop.
 struct Oferta: View {
-    @EnvironmentObject var z: Zas; let e: Entrante; @State private var siempre = false
+    @EnvironmentObject var z: Zas; let e: Entrante; @State private var siempre = false; @State private var aparte = false; @State private var no: Set<Int> = []; @State private var ver = false
+    private var quedan: [Item] { e.traspaso.items.enumerated().filter { !no.contains($0.offset) }.map(\.element) }
+    private var que: String { let l = quedan, b = l.reduce(0) { $0 + $1.s }; return e.traspaso.modo.mudanza != nil ? "quiere pasarte todo lo suyo. Va por partes y las demás entran sin preguntarte" : l.isEmpty ? "No elegiste nada" : "quiere mandarte \(resumen(l))" + (b > 0 ? ", " + peso(b) : "") }
     var body: some View {
         let t = e.traspaso
         VStack(spacing: 14) {
             Text(t.con.nombre).font(.title3.weight(.bold)).multilineTextAlignment(.center)
-            Text("quiere mandarte \(resumen(t.items))\(t.total > 0 ? ", " + peso(t.total) : "")").font(.subheadline).multilineTextAlignment(.center)
-            if let i = Miniaturas.deTexto(t.mini) { Image(uiImage: i).resizable().scaledToFit().frame(maxHeight: 210).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+            Text(que).font(.subheadline).multilineTextAlignment(.center)
+            if t.modo.borra > 0 { Label("Se va a poder ver \(tiempo(t.modo.borra)) y luego se borra", systemImage: "timer").font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding(14).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+            else if let i = Miniaturas.deTexto(t.mini) { Image(uiImage: i).resizable().scaledToFit().frame(maxHeight: 190).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)).onTapGesture { if e.puedeVer { ver = true } } }
             else if let x = t.items.first(where: { $0.c == "texto" || $0.c == "enlace" }) { Text(x.v ?? "").font(.callout).lineLimit(6).frame(maxWidth: .infinity, alignment: .leading).padding(14).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
             else { Circulo(id: t.con.id, tipo: t.con.tipo, lado: 72) }
             Text("Código \(t.pin ?? ""). Debe ser igual en el otro aparato.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if e.puedeVer && t.modo.mudanza == nil { Button(t.items.count > 1 ? "Ver y elegir cuáles" : "Ver en grande") { ver = true }.font(.subheadline.weight(.semibold)) }
+            if t.modo.borra == 0 && t.modo.mudanza == nil && !t.modo.chat { Toggle("Guardar con Face ID", isOn: $aparte).font(.subheadline).tint(.jamaica) }
             Toggle("Aceptar siempre lo que mande", isOn: $siempre).font(.subheadline).tint(.jamaica)
-            HStack(spacing: 10) { Button("Rechazar") { e.responder(false) }.buttonStyle(Lleno(suave: true)); Button("Aceptar") { if siempre { z.confianza[t.con.id] = t.con.nombre }; e.responder(true) }.buttonStyle(Lleno()) }
+            HStack(spacing: 10) { Button("Rechazar") { e.responder(false) }.buttonStyle(Lleno(suave: true)); Button(no.isEmpty ? "Aceptar" : "Aceptar \(quedan.count)") { if siempre { z.confianza[t.con.id] = t.con.nombre }; e.responder(true, omitir: no, aparte: aparte) }.buttonStyle(Lleno()).disabled(quedan.isEmpty) }
         }.padding(20).frame(maxWidth: 330).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 30, style: .continuous)).padding(24)
+        .fullScreenCover(isPresented: $ver) { VerAntesV(e: e, no: $no).tint(.jamaica) }
     }
 }
 struct PedidoV: View {
@@ -45,6 +51,8 @@ struct Detalle: View {
         NavigationView { Form {
             Section { VStack(spacing: 10) { Circulo(id: e.id, tipo: e.tipo, lado: 92); Text(e.nombre).font(.title2.weight(.bold)) }.frame(maxWidth: .infinity) }.listRowBackground(Color.clear)
             Section { Toggle("De confianza", isOn: Binding(get: { z.confianza[e.id] != nil }, set: { z.confianza[e.id] = $0 ? e.nombre : nil })).disabled(e.id.count != 16) } footer: { Text("Lo que mande se acepta solo, sin preguntarte.") }
+            if e.id.count == 16 { Section { Button { cerrar(); z.irAlChat(e) } label: { Label("Platicar", systemImage: "bubble.left.and.bubble.right") } }
+                if z.confianza[e.id] != nil { Section { Toggle("Compartir mi carpeta", isOn: Binding(get: { z.carpetaCon.contains(e.id) }, set: { z.compartirCarpeta(e.id, $0) })) } footer: { Text("Lo que metas en tu carpeta compartida aparece también en \(e.nombre).") } } }
             Section { Button("Bloquear", role: .destructive) { z.bloqueados[e.id] = e.nombre; z.confianza[e.id] = nil; z.equipos[e.clave] = nil; cerrar() } } footer: { Text("Deja de aparecer y no puede mandarte nada.") }
         }.toolbar { ToolbarItem(placement: .confirmationAction) { Button("Listo") { cerrar() } } } }.navigationViewStyle(.stack).media()
     }

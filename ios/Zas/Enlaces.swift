@@ -106,11 +106,13 @@ struct Nimbo: Codable, Equatable {
     }
     func vive() async -> Bool { let s = Nimbo.sesion(Guardia(huella)); defer { s.finishTasksAndInvalidate() }; guard let r = try? pedido("GET", "hola", espera: 4), let (_, x) = try? await s.data(for: r) else { return false }; return (x as? HTTPURLResponse)?.statusCode == 200 }
 
-    /// Sube a la carpeta Zas de "Mi nube", en pedazos de 8 MB; si se corta, sigue donde iba.
-    func subir(_ l: [Fuente], _ t: Traspaso) async throws {
+    /// Sube a una carpeta de "Mi nube", en pedazos de 8 MB; si se corta, sigue donde iba. Con [saltar], lo que ya no se puede leer no detiene a lo demás.
+    func subir(_ l: [Fuente], _ t: Traspaso, raiz: String = "Zas", saltar: Bool = false, _ hecha: (Int) async -> Void = { _ in }) async throws {
         let s = Nimbo.sesion(Guardia(huella)); defer { s.finishTasksAndInvalidate() }; var antes: Int64 = 0
-        for f in l {
-            guard let u = f.url else { continue }; let i = f.item, ns = i.n as NSString, dir = ns.deletingLastPathComponent, carpeta = dir.isEmpty ? "Zas" : "Zas/" + dir, n = ns.lastPathComponent, k = String(sha(Data("\(carpeta)|\(n)|\(i.s)|\(i.d)|\(t.x)".utf8)).hex.prefix(32)); var off: Int64 = 0, mal = 0
+        for (num, f) in l.enumerated() {
+            var prestada: URL?; defer { if let z = prestada { try? FileManager.default.removeItem(at: z) } }; if f.url == nil, let g = f.pedir { prestada = try? await g() }
+            var i = f.item; if let z = prestada { i.s = ((try? FileManager.default.attributesOfItem(atPath: z.path))?[.size] as? NSNumber)?.int64Value ?? i.s }
+            guard let u = f.url ?? prestada else { antes += f.item.s; t.hecho = antes; if saltar { await hecha(num); continue }; throw Falla.fuente("No se pudo leer " + i.corto) }; let ns = i.n as NSString, dir = ns.deletingLastPathComponent, carpeta = dir.isEmpty ? raiz : raiz + "/" + dir, n = ns.lastPathComponent, k = String(sha(Data("\(carpeta)|\(n)|\(i.s)|\(i.d)|\(t.x)".utf8)).hex.prefix(32)); var off: Int64 = 0, mal = 0
             let sc = f.raiz ?? u, a = sc.startAccessingSecurityScopedResource(); defer { if a { sc.stopAccessingSecurityScopedResource() } }
             while true {
                 if t.cancelado { throw Falla.alto(porElOtro: false) }; while t.pausaMia && !t.cancelado { try await Task.sleep(nanoseconds: 200_000_000) }
@@ -122,7 +124,7 @@ struct Nimbo: Codable, Equatable {
                 } catch { if error is Falla { throw error }; mal += 1; if mal > 4 { throw Falla.puente("Se perdió la conexión con Nimbo") }; try await Task.sleep(nanoseconds: UInt64(mal) * 800_000_000)
                     if let r = try? pedido("GET", "subir", [.init(name: "v", value: "nube"), .init(name: "id", value: k)]), let (e, _) = try? await s.data(for: r), let o = objeto(e) { off = o.n("tengo") } }
             }
-            antes += i.s; t.hecho = antes; t.medir()
+            antes += f.item.s; t.hecho = min(t.total, antes); t.medir(); await hecha(num)
         }
     }
 }

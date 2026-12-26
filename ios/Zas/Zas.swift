@@ -19,7 +19,7 @@ enum Ven: Int, CaseIterable, Identifiable { case todos, diez, confianza, nadie
     var titulo: String { ["Todos", "Todos por 10 minutos", "Solo de confianza", "Nadie"][rawValue] }
 }
 
-struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String, tipo: String, items: [Item], lugares: [Int: String], cuando: Date, estado: Estado; var quien: String?; var origen: [String]?; var id: String { x + (envia ? "e" : "r") } }
+struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String, tipo: String, items: [Item], lugares: [Int: String], cuando: Date, estado: Estado; var quien: String?; var origen: [String]?; var borra: Bool?; var id: String { x + (envia ? "e" : "r") } }
 
 @MainActor final class Zas: ObservableObject, Oyente {
     static let yo = Zas()
@@ -42,6 +42,27 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     @Published var sonando: String?
     /// Otro aparato de confianza está buscando este iPhone.
     @Published var timbre: Timbre?
+    /// Segundos que se va a poder ver lo que se mande; 0 si se queda.
+    @Published var borra = 0
+    /// Escogiendo a varios: nil si no; si sí, las claves de los marcados.
+    @Published var varios: Set<String>?
+    /// El aparato que se acaba de juntar con este.
+    @Published var juntos: Equipo?
+    /// Alguien de confianza que quiere compartir la carpeta.
+    @Published var invita: Persona?
+    /// Algo que se borra solo y se está viendo.
+    @Published var fugaz: Reserva.Cosa?
+    @Published var nReserva = 0
+    @Published var nCarpeta = 0
+    /// id: cómo va la carpeta con cada quien: "listo", "no" (falta que acepte), "viejo".
+    @Published var estadoCarpeta: [String: String] = [:]
+    @Published var carpetaCon: Set<String> = [] { didSet { p.set(Array(carpetaCon), forKey: "carpeta") } }
+    private(set) var reserva: Reserva!, comun: Carpeta!
+    let platicas = Platicas()
+    @Published var nuevos = 0
+    /// La plática que hay que abrir al llegar a la pestaña Chat.
+    @Published var abrirChat: String?
+    private var colaOfertas: [Entrante] = [], emparejado: [String: Date] = [:], emparejando: Set<String> = [], revisa: Task<Void, Never>?, rechazadas: Set<String> = [], lejos: Set<String> = [], ultimoJunto = Date.distantPast
     private var tareaSonar: Task<Void, Never>?
     /// Fuera de @Published a propósito: cambia varias veces por segundo y solo lo mira la pantalla de ubicar.
     var senales: [String: Senal] = [:]
@@ -67,12 +88,16 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         radio = Radio(mio: ll.id); vecinos = Vecinos(mio: ll.id); web = Web(nodo: nodo)
         nodo.destino = guardado; nodo.oyente = self; historial = Zas.leerHistorial()
         nodo.web = { [web] c, d in await web.atender(c, d) }
+        carpetaCon = Set(p.stringArray(forKey: "carpeta") ?? [])
+        reserva = Reserva(Guardado.interno.appendingPathComponent("aparte")) { Task { @MainActor in Zas.yo.nReserva += 1; Zas.yo.vigilarReserva() } }; nodo.reserva = reserva
+        comun = Carpeta(Guardado.visible.appendingPathComponent("Carpeta compartida")) { Task { @MainActor in Zas.yo.nCarpeta += 1; Zas.yo.emparejado = [:]; Zas.yo.emparejar() } }
+        DispatchQueue.main.async { Zas.yo.vigilarReserva() }
         vecinos.cambio = { [weak self] l in Task { @MainActor in self?.cambioVecinos(l) } }
         vecinos.estorbo = { [weak self] e in Task { @MainActor in self?.estorbo = e } }
         radio.vi = { [weak self] e in self?.vi(e) }; radio.mensaje = { [weak self] c, m in self?.mensaje(c, m) }
         radio.conozco = { [weak self] k in self?.equipos[k] }
-        radio.senal = { [weak self] i, r in self?.senales[String(i.prefix(12)), default: Senal()].llega(r) }; radio.entra = { [weak self] t in self?.nodo.entrar(t) }
-        radio.ficha = { [weak self] in guard let s = self else { return Data() }; return json(["i": s.nodo.yo.id, "n": String(s.nombre.prefix(40)), "k": Zas.tipo, "p": s.nodo.puerto, "a": Array(Red.direcciones().prefix(3)), "v": 3, "w": Red.wifiPrendido, "l": s.radio.psm] as Obj) }
+        radio.senal = { [weak self] i, r in self?.siente(String(i.prefix(12)), r) }; radio.entra = { [weak self] t in self?.nodo.entrar(t) }
+        radio.ficha = { [weak self] in guard let s = self else { return Data() }; return json(["i": s.nodo.yo.id, "n": String(s.nombre.prefix(40)), "k": Zas.tipo, "p": s.nodo.puerto, "a": Array(Red.direcciones().prefix(3)), "v": 4, "w": Red.wifiPrendido, "l": s.radio.psm] as Obj) }
     }
 
     // MARK: Vida de la app
@@ -97,6 +122,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     private func reanunciar() { if ven != .nadie, !nodo.anunciado, !hayVivos, entrante == nil, !webAbierta, vuelta % 3 == 0 { nodo.reanunciar() } }
     private func limpiar() {
         vuelta += 1; reanunciar(); if vuelta % 4 == 1 { buscarNimbo() }
+        if !carpetaCon.isEmpty { let k = comun!, n = nombre; Task.detached { k.revisar(n) } }; emparejar()
         if recuerdos.enlaces.contains(where: { !$0.vivo }) { recuerdos.enlaces.removeAll { !$0.vivo } }
         // Los que entraron por QR no avisan cuando se van: se les toca la puerta de vez en cuando
         if vuelta % 3 == 0 { for e in equipos.values where e.porQr && e.punto == nil && !traspasos.contains(where: { $0.estado.vivo && $0.con.id == e.id }) { let l = e.ips.compactMap { Red.punto($0, e.puerto) }; Task { if let c = try? await Red.conectar(l, limite: 2) { c.cancel() } else if equipos[e.clave]?.ble != nil { equipos[e.clave]?.porQr = false } else { equipos[e.clave] = nil } } } }
@@ -108,7 +134,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
 
     func vi(_ e: Equipo) {
         guard e.clave != nodo.yo.id.prefix(12), bloqueados[e.id] == nil else { return }
-        defer { if let x = equipos[e.clave] { aparecio(x); mirar(x) } }
+        defer { if let x = equipos[e.clave] { aparecio(x); mirar(x); platicas.aparecio(x); if x.tipo == "nube" { Respaldo.yo.quiza() } } }
         guard var v = equipos[e.clave] else { withAnimation(.spring(response: 0.5, dampingFraction: 0.65)) { equipos[e.clave] = e }; return }
         if e.id.count > v.id.count { v.id = e.id }; if !e.nombre.isEmpty { v.nombre = e.nombre }; if !e.tipo.isEmpty { v.tipo = e.tipo }
         if e.punto != nil { v.punto = e.punto }; if !e.ips.isEmpty { v.ips = Array(NSOrderedSet(array: e.ips + v.ips).array.compactMap { $0 as? String }.prefix(6)) }; if e.puerto > 0 { v.puerto = e.puerto }
@@ -124,7 +150,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     /// Entiende el QR de Zas (http://ip:puerto/clave#id) y zas://conectar?h=ip&p=puerto&i=id
     func conectar(_ u: URL) {
         // El QR de un álbum es para el navegador, tenga uno la app o no
-        if u.scheme == "http", u.fragment == "album" { UIApplication.shared.open(u); return }
+        if u.scheme == "http", u.fragment == "album" || u.fragment == "app" { UIApplication.shared.open(u); return }
         var ip = u.host ?? "", pu = u.port ?? 0, id = u.fragment
         if u.scheme == "zas" { let q = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []; func v(_ k: String) -> String? { q.first { $0.name == k }?.value }; ip = v("h") ?? ""; pu = Int(v("p") ?? "") ?? 0; id = v("i") }
         guard ip.range(of: "^[0-9.]{7,15}$", options: .regularExpression) != nil, (1...65535).contains(pu), id == nil || id!.range(of: "^[0-9a-f]{16}$", options: .regularExpression) != nil, let e = Red.punto(ip, pu) else { aviso = "Ese QR no es de Zas"; return }
@@ -181,15 +207,52 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     private func buscarNimbo() { guard let n = recuerdos.nimbo else { return }; Task { if await n.vive() { vi(Equipo(id: "nimbo", nombre: n.nombre, tipo: "nube", porQr: false)) } } }
     func ponerNimbo(_ n: Nimbo?) { recuerdos.nimbo = n; equipos["nimbo"] = nil; buscarNimbo() }
 
-    func enviar(_ e: Equipo, _ f: [Fuente], _ alFinal: ((Traspaso) -> Void)? = nil) {
-        guard !f.isEmpty else { return }; UIImpactFeedbackGenerator(style: .medium).impactOccurred(); Vuelos.yo.lanzar(e.clave, f); Sonidos.envio()
-        if e.tipo == "nube" { guard let n = recuerdos.nimbo else { return }; let l = f.map { $0.url == nil ? Origen.comoArchivo($0.item) : $0 }; let t = nodo.encargo(Persona(id: "nimbo", nombre: n.nombre, tipo: "nube"), l.map(\.item)) { try await n.subir(l, $0) }; origenes[t.x] = l.map { Origen.de($0) }; return }
+    func enviarAVarios() {
+        let l = (varios ?? []).compactMap { equipos[$0] }, f = bandeja, m = Modo(borra: borra); varios = nil; guard !l.isEmpty else { return }
+        l.forEach { enviar($0, f, m) }; if l.count > 1 { aviso = "Va para " + l.dropLast().map(\.nombre).joined(separator: ", ") + " y " + l.last!.nombre }
+    }
+    func enviar(_ e: Equipo, _ f: [Fuente], _ modo: Modo = Modo(), alEmpezar: ((Traspaso) -> Void)? = nil, _ alFinal: ((Traspaso) -> Void)? = nil) {
+        guard !f.isEmpty else { return }
+        if modo.borra > 0 { if e.tipo == "nube" { aviso = "Lo que se borra solo no se puede guardar en la nube"; return }; if f.contains(where: { !["foto", "video", "texto", "enlace"].contains($0.item.c) }) { aviso = "Solo las fotos, los videos y los textos se pueden borrar solos"; return } }
+        if modo.mudanza == nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); Vuelos.yo.lanzar(e.clave, f); Sonidos.envio() }
+        if e.tipo == "nube" { guard let n = recuerdos.nimbo else { return }; let l = f.map { $0.item.enOferta ? Origen.comoArchivo($0.item) : $0 }; let t = nodo.encargo(Persona(id: "nimbo", nombre: n.nombre, tipo: "nube"), l.map(\.item)) { try await n.subir(l, $0) }; origenes[t.x] = l.map { Origen.de($0) }; return }
         Task {
-            let mini = await Miniaturas.enTexto(f.first { $0.item.c == "foto" || $0.item.c == "video" })
-            let t = nodo.enviar(a: Persona(id: e.id, nombre: e.nombre, tipo: e.tipo), f, mini: mini) { t in try await self.llamar(e, t) }; origenes[t.x] = f.map { Origen.de($0) }
+            let mini = modo.borra > 0 || modo.mudanza != nil ? nil : await Miniaturas.enTexto(f.first { $0.item.c == "foto" || $0.item.c == "video" })
+            let t = nodo.enviar(a: Persona(id: e.id, nombre: e.nombre, tipo: e.tipo), f, mini: mini, modo: modo) { t in try await self.llamar(e, t) }; alEmpezar?(t); if modo.borra == 0 && modo.mudanza == nil { origenes[t.x] = f.map { Origen.de($0) } }
             if let g = alFinal { while t.estado.vivo { try? await Task.sleep(nanoseconds: 300_000_000) }; g(t) }
         }
     }
+    /// Una conexión para platicar: nunca cambia a nadie de red.
+    func canal(_ e: Equipo) async throws -> Canal { try await llamar(e, nil) }
+
+    // MARK: Carpeta, reserva y juntar
+
+    /// Con los que comparten la carpeta y están en este mismo Wi-Fi: al cambiar algo, y si no, cada dos minutos.
+    func emparejar() {
+        for e in equipos.values where carpetaCon.contains(e.id) && confianza[e.id] != nil {
+            var l = Red.direcciones().isEmpty ? [] : e.ips.compactMap { Red.punto($0, e.puerto) }; if let p = e.punto { l.insert(p, at: 0) }
+            guard !l.isEmpty, Date().timeIntervalSince(emparejado[e.id] ?? .distantPast) > 120, emparejando.insert(e.id).inserted else { continue }; emparejado[e.id] = Date(); let k = comun!, id = e.id
+            Task { do { let r = try await nodo.emparejar(try await nodo.llamar(l, id: id, limite: 3), k); estadoCarpeta[id] = r } catch { Bitacora.pon("carpeta con \(e.nombre): \(error.localizedDescription)"); emparejado[id] = Date().addingTimeInterval(-90) }; emparejando.remove(id) }
+        }
+    }
+    func compartirCarpeta(_ id: String, _ si: Bool) { if si { carpetaCon.insert(id) } else { carpetaCon.remove(id) }; estadoCarpeta[id] = nil; emparejado[id] = nil; if si { emparejar() } }
+    func compartirAhora() { emparejado = [:]; emparejar() }
+    func rechazarCarpeta(_ q: Persona) { rechazadas.insert(q.id); invita = nil }
+
+    private func vigilarReserva() {
+        revisa?.cancel(); let v = reserva.limpiar(); if let f = fugaz, reserva.buscar(f.id) == nil { fugaz = nil }; if v == .max { return }
+        let falta = min(3600, max(0.05, Double(v) / 1000 - Date().timeIntervalSince1970)); revisa = Task { try? await Task.sleep(nanoseconds: UInt64(falta * 1_000_000_000)); if !Task.isCancelled { vigilarReserva() } }
+    }
+
+    /// Juntar dos teléfonos: la señal del otro sube de golpe hasta estar pegado.
+    private func siente(_ k: String, _ r: Int) {
+        senales[k, default: Senal()].llega(r); let s = senales[k]!; if s.valor < -56 { lejos.insert(k) }
+        guard s.valor >= -45, lejos.contains(k), s.subida >= 9, puedeJuntar, let e = equipos[k] else { return }; juntar(e)
+        if let b = e.ble { Task { if let x = try? await radio.enlazar(b) { try? await x.escribir(["t": "junta", "i": nodo.yo.id]); radio.soltar(b) } } }
+    }
+    private var puedeJuntar: Bool { (p.object(forKey: "juntar") as? Bool ?? true) && UIApplication.shared.applicationState == .active && juntos == nil && entrante == nil && pedido == nil && timbre == nil && !webAbierta && !hayVivos && Elegir.arriba?.presentingViewController == nil && Date().timeIntervalSince(ultimoJunto) > 8 }
+    private func juntar(_ e: Equipo) { lejos.remove(e.clave); ultimoJunto = Date(); juntos = e; UINotificationFeedbackGenerator().notificationOccurred(.success) }
+
     /// Lo que pesa hasta esto cabe rápido por Bluetooth: no vale la pena cambiar a nadie de red.
     private let chico: Int64 = 1_000_000
 
@@ -302,6 +365,8 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     private var regresos = 0
     private func mensaje(_ central: UUID, _ m: Obj) {
         guard let id = m.s("i"), id.count == 16, bloqueados[id] == nil, ven != .nadie else { return }
+        // El otro ya notó que están juntos. Se le cree solo si aquí también se siente cerca
+        if m.s("t") == "junta" { let k = String(id.prefix(12)); if let e = equipos[k], let s = senales[k], s.viva, s.valor > -60, puedeJuntar { juntar(e) }; return }
         // Nos busca y no nos alcanza por el Wi-Fi: le llamamos nosotros. La pregunta de aceptar viene después, como siempre
         if m.s("t") == "ven" { let ips = (m["a"] as? [String] ?? []).filter(Red.privada).prefix(3); guard !ips.isEmpty, regresos < 3, let k = m.s("k") else { return }; regresos += 1
             Task { do { try await nodo.regresar(Array(ips), Int(m.n("p")), id: id, tok: k) } catch { Bitacora.pon("regreso a \(ips): \(error.localizedDescription)") }; regresos -= 1 }; return }
@@ -325,26 +390,33 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     // MARK: Avisos del motor
 
     private var porBluetooth: Bool { traspasos.contains { $0.estado == .pasando && $0.via == "bluetooth" && !$0.cortado } }
-    var hayVivos: Bool { traspasos.contains { $0.estado.vivo } }
+    var hayVivos: Bool { traspasos.contains { $0.estado.vivo } || Mudanza.yo.va }
     func decidir(_ id: String) -> Bool? { if bloqueados[id] != nil { return false }; if confianza[id] != nil { return true }; return ven == .confianza || ven == .nadie ? false : nil }
-    func oferta(_ e: Entrante) { if entrante != nil { e.responder(false); return }; entrante = e; UINotificationFeedbackGenerator().notificationOccurred(.success); if UIApplication.shared.applicationState != .active { notificar("\(e.traspaso.con.nombre) quiere mandarte algo", resumen(e.traspaso.items)) } }
+    /// Si ya hay una pregunta en pantalla, la nueva espera su turno.
+    func oferta(_ e: Entrante) { if entrante != nil { colaOfertas.append(e); return }; entrante = e; UINotificationFeedbackGenerator().notificationOccurred(.success); if UIApplication.shared.applicationState != .active { notificar("\(e.traspaso.con.nombre) quiere mandarte algo", resumen(e.traspaso.items)) } }
     func conocido(_ p: Persona, _ ip: String, _ puerto: Int) { if Red.misma([ip]) { vi(Equipo(id: p.id, nombre: p.nombre, tipo: p.tipo, ips: [ip], puerto: puerto, porQr: true)) } }
     func suena(_ t: Timbre) -> Bool { guard confianza[t.con.id] != nil, bloqueados[t.con.id] == nil, timbre == nil else { return false }; timbre = t; Alarma.yo.sonar(); if UIApplication.shared.applicationState != .active { notificar("\(t.con.nombre) busca este iPhone", "Abre Zas para que deje de sonar") }; return true }
     func callo(_ t: Timbre) { if timbre === t { timbre = nil }; Alarma.yo.callar() }
-    func ofertaTerminada(_ e: Entrante) { if entrante === e { entrante = nil } }
+    func ofertaTerminada(_ e: Entrante) { colaOfertas.removeAll { $0 === e || !$0.pendiente }; if entrante === e { entrante = nil; if !colaOfertas.isEmpty { let s = colaOfertas.removeFirst(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if s.pendiente { self.oferta(s) } } } } }
+    func recados(_ q: Persona, _ l: [Recado]) -> Bool { if decidir(q.id) == false { return false }; platicas.llegan(q, l); return true }
+    func carpeta(_ q: Persona) -> Carpeta? {
+        guard confianza[q.id] != nil, bloqueados[q.id] == nil else { return nil }; if carpetaCon.contains(q.id) { estadoCarpeta[q.id] = "listo"; return comun }
+        if invita == nil, !rechazadas.contains(q.id) { invita = q }; return nil
+    }
     func cambio(_ t: Traspaso) {
         if !traspasos.contains(where: { $0 === t }) { traspasos.append(t); if traspasos.count > 40 { traspasos.removeFirst() } }
         pulso += 1; if t.cortado { Bitacora.pon("se cortó en \(t.hecho)/\(t.total)") }; radio.callar(porBluetooth)
         if t.estado.vivo { if reloj == nil { UIApplication.shared.isIdleTimerDisabled = true; reloj = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in Task { @MainActor in self?.latir() } } } }
         else {
-            if t.con.tipo != "enlace" { anotar(t) }; if t.con.id.count == 16, t.estado == .listo { recuerdos.conocidos.removeAll { $0.id == t.con.id }; recuerdos.conocidos.insert(t.con, at: 0); if recuerdos.conocidos.count > 60 { recuerdos.conocidos.removeLast() } }
+            let callado = t.con.id == "respaldo" || (t.modo.mudanza != nil && (t.envia || t.items[0].c != "contacto")); if t.con.tipo != "enlace", !callado { anotar(t) }; if t.modo.chat, !t.envia, t.estado == .listo { platicas.llego(t) }
+            if t.con.id.count == 16, t.estado == .listo { recuerdos.conocidos.removeAll { $0.id == t.con.id }; recuerdos.conocidos.insert(t.con, at: 0); if recuerdos.conocidos.count > 60 { recuerdos.conocidos.removeLast() } }
             if let a = web.album { aportes = a.todo.count }; if let s = ultimaRed, t.envia, !hayVivos { Puente.salir(s); ultimaRed = nil }
-            if t.estado == .listo { UINotificationFeedbackGenerator().notificationOccurred(.success); if !t.envia { Sonidos.llego(); Vuelos.yo.llegar(String(t.con.id.prefix(12)), t); if UIApplication.shared.applicationState != .active { notificar("Llegó de \(t.con.nombre)", resumen(t.items)) }; if t.items.count == 1, ["texto", "enlace"].contains(t.items[0].c), p.object(forKey: "copiar") as? Bool ?? true { UIPasteboard.general.string = t.items[0].v } } }
+            if callado || (t.modo.chat && !t.envia) { } else if t.estado == .listo { UINotificationFeedbackGenerator().notificationOccurred(.success); if !t.envia { Sonidos.llego(); Vuelos.yo.llegar(String(t.con.id.prefix(12)), t); if UIApplication.shared.applicationState != .active { notificar("Llegó de \(t.con.nombre)", t.modo.borra > 0 ? "Se borra solo después de verlo" : resumen(t.items)) }; if t.modo.borra == 0, !t.aparte, t.items.count == 1, ["texto", "enlace"].contains(t.items[0].c), p.object(forKey: "copiar") as? Bool ?? true { UIPasteboard.general.string = t.items[0].v } } }
             else { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
         }
     }
     private func latir() { pulso += 1; if pulso % 10 == 0 { Avance.yo.poner(traspasos) }; if !hayVivos { Avance.yo.poner(traspasos); Despierto.yo.poner(false); reloj?.invalidate(); reloj = nil; UIApplication.shared.isIdleTimerDisabled = webAbierta; if UIApplication.shared.applicationState == .background { dormir(); if fondo != .invalid { UIApplication.shared.endBackgroundTask(fondo); fondo = .invalid } } } }
-    private func notificar(_ t: String, _ b: String) { let c = UNMutableNotificationContent(); c.title = t; c.body = b; c.sound = .default; UNUserNotificationCenter.current().add(.init(identifier: UUID().uuidString, content: c, trigger: nil)) }
+    func notificar(_ t: String, _ b: String) { let c = UNMutableNotificationContent(); c.title = t; c.body = b; c.sound = .default; UNUserNotificationCenter.current().add(.init(identifier: UUID().uuidString, content: c, trigger: nil)) }
 
     func abrirAlbum(_ n: String) { abrirWeb(); let t = n.trimmingCharacters(in: .whitespaces); web.album = Web.Album(t.isEmpty ? "Álbum" : String(t.prefix(40))); aportes = 0 }
     func abrirWeb() { if webAbierta { cerrarWeb() }; webOculta = false; web.abrir(); web.ofrece = bandeja; webAbierta = true; UIApplication.shared.isIdleTimerDisabled = true }
@@ -354,7 +426,12 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
 
     private static var archivo: URL { Guardado.interno.appendingPathComponent("historial.json") }
     private static func leerHistorial() -> [Registro] { (try? JSONDecoder().decode([Registro].self, from: Data(contentsOf: archivo))) ?? [] }
-    private func anotar(_ t: Traspaso) { historial.removeAll { $0.id == t.id }; historial.insert(Registro(x: t.x, envia: t.envia, con: t.con.nombre, tipo: t.con.tipo, items: Array(t.items.prefix(200)), lugares: t.lugares, cuando: Date(), estado: t.estado, quien: t.con.id, origen: origenes.removeValue(forKey: t.x).map { Array($0.prefix(200)) }), at: 0); if historial.count > 300 { historial.removeLast(historial.count - 300) }; guardarHistorial() }
+    private func anotar(_ t: Traspaso) {
+        historial.removeAll { $0.id == t.id }; let v = Array(t.items.indices.filter { !t.omitidos.contains($0) }.prefix(200)); var lu: [Int: String] = [:]; for (n, i) in v.enumerated() { lu[n] = t.lugares[i] }
+        // De lo que se borra solo no queda ni el texto ni el nombre
+        let it = v.map { i -> Item in var x = t.items[i]; if t.modo.borra > 0 { x.n = x.c == "foto" ? "Foto que se borra sola" : x.c == "video" ? "Video que se borra solo" : "Texto que se borra solo"; if x.enOferta { x.v = x.n } }; return x }
+        let o = origenes.removeValue(forKey: t.x).map { q in v.compactMap { q.indices.contains($0) ? q[$0] : nil } }
+        historial.insert(Registro(x: t.x, envia: t.envia, con: t.con.nombre, tipo: t.con.tipo, items: it, lugares: lu, cuando: Date(), estado: t.estado, quien: t.con.id, origen: o, borra: t.modo.borra > 0 ? true : nil), at: 0); if historial.count > 300 { historial.removeLast(historial.count - 300) }; guardarHistorial() }
     func guardarHistorial() { let h = historial, u = Zas.archivo; DispatchQueue.global(qos: .utility).async { try? JSONEncoder().encode(h).write(to: u, options: .atomic) } }
 }
 
@@ -390,10 +467,16 @@ final class Guardado: Destino, @unchecked Sendable {
         guard i.c == "foto" || i.c == "video", !i.n.contains("/") else { return ruta(d) }
         await Miniaturas.guardar(d, i.c, x, n)
         guard UserDefaults.standard.object(forKey: "fotos") as? Bool ?? true, await permiso() else { return ruta(d) }
-        do { try await PHPhotoLibrary.shared().performChanges { let o = PHAssetResourceCreationOptions(); o.shouldMoveFile = !dejar; o.originalFilename = i.corto; PHAssetCreationRequest.forAsset().addResource(with: i.c == "foto" ? .photo : .video, fileURL: d, options: o) }; return dejar ? ruta(d) : "fotos:" } catch { return ruta(d) }
+        do { try await PHPhotoLibrary.shared().performChanges { let o = PHAssetResourceCreationOptions(); o.shouldMoveFile = !dejar; o.originalFilename = i.corto; let q = PHAssetCreationRequest.forAsset(); if i.d > 0 { q.creationDate = Date(timeIntervalSince1970: Double(i.d) / 1000) }; q.addResource(with: i.c == "foto" ? .photo : .video, fileURL: d, options: o) }; return dejar ? ruta(d) : "fotos:" } catch { return ruta(d) }
     }
     private func ruta(_ u: URL) -> String { "doc:" + u.path.replacingOccurrences(of: Guardado.visible.path + "/", with: "") }
     static func url(_ l: String?) -> URL? { guard let l = l, l.hasPrefix("doc:") else { return nil }; let u = visible.appendingPathComponent(String(l.dropFirst(4))); return FileManager.default.fileExists(atPath: u.path) ? u : nil }
     private func permiso() async -> Bool { let s = await PHPhotoLibrary.requestAuthorization(for: .addOnly); return s == .authorized || s == .limited }
+    /// Lo que ya llegó de cada teléfono en una mudanza. Se agrega un renglón por cosa, sin reescribir todo.
+    private let candado = NSLock(); private var ya: [String: String]?; private var lista: URL { Guardado.interno.appendingPathComponent("tengo.txt") }
+    private func clave(_ de: String, _ i: Item) -> String { sha(Data("\(de)|\(i.n)|\(i.s)|\(i.d)".utf8)).prefix(10).hex }
+    private func cargar() { if ya != nil { return }; var m: [String: String] = [:]; for r in ((try? String(contentsOf: lista, encoding: .utf8)) ?? "").split(separator: "\n") { let q = r.split(separator: "\t", maxSplits: 1); if q.count == 2 { m[String(q[0])] = String(q[1]) } }; ya = m }
+    func yaTengo(_ de: String, _ i: Item) -> String? { candado.lock(); defer { candado.unlock() }; cargar(); return ya![clave(de, i)] }
+    func anotar(_ de: String, _ i: Item, _ l: String) { candado.lock(); defer { candado.unlock() }; cargar(); let k = clave(de, i); ya![k] = l; let d = Data("\(k)\t\(l)\n".utf8); if let h = try? FileHandle(forWritingTo: lista) { _ = try? h.seekToEnd(); try? h.write(contentsOf: d); try? h.close() } else { try? d.write(to: lista) } }
     func libre() -> Int64 { (try? Guardado.visible.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? 0 }
 }

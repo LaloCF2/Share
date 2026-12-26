@@ -25,7 +25,7 @@ struct Item: Codable, Equatable {
     }
 }
 
-struct Persona: Codable, Equatable { var id: String, nombre: String, tipo: String }
+struct Persona: Codable, Equatable, Identifiable { var id: String, nombre: String, tipo: String }
 
 /// Lo especial de un envío. [borra]: segundos que se puede ver antes de borrarse solo. [chat]: va en la plática. [mudanza]: a qué cambio de teléfono pertenece.
 struct Modo { var borra = 0, chat = false, mudanza: String? = nil }

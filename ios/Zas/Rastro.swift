@@ -17,6 +17,8 @@ struct Senal {
     }
     /// De 0 (apenas se siente) a 1 (pegado).
     var nivel: Double { min(1, max(0.04, (valor + 95) / 50)) }
+    /// Cuánto subió la señal en los últimos 5 segundos.
+    var subida: Double { valor - (antes.map(\.1).min() ?? valor) }
     var viva: Bool { Date().timeIntervalSince(cuando) < 9 }
     /// 1: te acercas, -1: te alejas, 0: igual.
     var rumbo: Int { guard let v = antes.first, cuando.timeIntervalSince(v.0) > 2 else { return 0 }; let d = valor - v.1; return d > 3.5 ? 1 : d < -3.5 ? -1 : 0 }

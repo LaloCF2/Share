@@ -65,6 +65,7 @@ import UniformTypeIdentifiers
 @MainActor enum Acciones {
     static func wifi(_ i: Item) -> (String, String) { let o = objeto(Data((i.v ?? "").utf8)) ?? [:]; return (o.s("s") ?? i.n, o.s("p") ?? "") }
     static func abrir(_ i: Item, _ l: String?) {
+        if let k = l, k.hasPrefix("aparte:") { guard let x = Zas.yo.reserva.buscar(k) else { Zas.yo.aviso = "Ya se borró"; return }; if x.borra > 0 { Zas.yo.fugaz = x } else { Zas.yo.aviso = "Está en Historial, Con Face ID" }; return }
         switch i.c {
         case "texto": UIPasteboard.general.string = i.v; Zas.yo.aviso = "Copiado"
         case "enlace": if let u = URL(string: i.v ?? ""), ["http", "https", "mailto", "tel"].contains(u.scheme?.lowercased() ?? "") { UIApplication.shared.open(u) } else { UIPasteboard.general.string = i.v; Zas.yo.aviso = "Copiado" }
@@ -74,9 +75,10 @@ import UniformTypeIdentifiers
             if l == "fotos:" { if let u = URL(string: "photos-redirect://") { UIApplication.shared.open(u) }; return }
             guard let u = Guardado.url(l) else { Zas.yo.aviso = "Ya no está en el iPhone"; return }
             if i.c == "contacto", let d = try? Data(contentsOf: u), let c = try? CNContactVCardSerialization.contacts(with: d).first { let v = CNContactViewController(forUnknownContact: c); v.contactStore = CNContactStore(); let n = UINavigationController(rootViewController: v); v.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak n] _ in n?.dismiss(animated: true) }); Elegir.mostrar(n); return }
-            let v = QLPreviewController(), d = Vista(u); Elegir.guarda = d; v.dataSource = d; Elegir.mostrar(v)
+            ver(u)
         }
     }
+    static func ver(_ u: URL) { let v = QLPreviewController(), d = Vista(u); Elegir.guarda = d; v.dataSource = d; Elegir.mostrar(v) }
     @MainActor private final class Vista: NSObject, QLPreviewControllerDataSource { let u: URL; init(_ u: URL) { self.u = u }; func numberOfPreviewItems(in c: QLPreviewController) -> Int { 1 }; func previewController(_ c: QLPreviewController, previewItemAt i: Int) -> QLPreviewItem { u as NSURL } }
-    static func compartir(_ r: Registro) { let a: [Any] = r.lugares.sorted { $0.key < $1.key }.compactMap { Guardado.url($0.value) } + r.items.filter { $0.c != "wifi" }.compactMap(\.v); if a.isEmpty { Zas.yo.aviso = "Está en la app Fotos" } else { Elegir.mostrar(UIActivityViewController(activityItems: a, applicationActivities: nil)) } }
+    static func compartir(_ r: Registro) { if r.lugares.values.contains(where: { $0.hasPrefix("aparte:") }) { Zas.yo.aviso = "Está guardado con Face ID. Sácalo de ahí para compartirlo"; return }; let a: [Any] = r.lugares.sorted { $0.key < $1.key }.compactMap { Guardado.url($0.value) } + r.items.filter { $0.c != "wifi" }.compactMap(\.v); if a.isEmpty { Zas.yo.aviso = "Está en la app Fotos" } else { Elegir.mostrar(UIActivityViewController(activityItems: a, applicationActivities: nil)) } }
 }

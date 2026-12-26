@@ -24,8 +24,9 @@ struct Raiz: View {
     var body: some View {
         TabView(selection: $z.pagina) {
             NavigationView { Compartir() }.navigationViewStyle(.stack).tabItem { Label("Compartir", systemImage: "arrow.left.arrow.right") }.tag(0)
-            NavigationView { Historial() }.navigationViewStyle(.stack).tabItem { Label("Historial", systemImage: "clock") }.tag(1)
-            NavigationView { AjustesV() }.navigationViewStyle(.stack).tabItem { Label("Ajustes", systemImage: "gearshape") }.tag(2)
+            NavigationView { Charlas(p: z.platicas) }.navigationViewStyle(.stack).tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }.badge(z.nuevos).tag(1)
+            NavigationView { Historial() }.navigationViewStyle(.stack).tabItem { Label("Historial", systemImage: "clock") }.tag(2)
+            NavigationView { AjustesV() }.navigationViewStyle(.stack).tabItem { Label("Ajustes", systemImage: "gearshape") }.tag(3)
         }
         .tint(.jamaica)
         .preferredColorScheme(tema == 1 ? .light : tema == 2 ? .dark : nil)
@@ -34,6 +35,9 @@ struct Raiz: View {
         .overlay { CapaVuelos() }
         .sheet(isPresented: Binding(get: { z.webAbierta && !z.webOculta }, set: { if !$0 && z.webAbierta { z.webOculta = true } })) { SinApp().environmentObject(z).tint(.jamaica) }
         .background(EmptyView().sheet(item: $z.enlaceListo) { EnlaceV(e: $0).environmentObject(z).tint(.jamaica) })
+        .background(EmptyView().sheet(item: $z.juntos) { JuntosV(e: $0).environmentObject(z).tint(.jamaica) })
+        .background(EmptyView().fullScreenCover(item: $z.fugaz) { FugazV(x: $0).environmentObject(z) })
+        .background(EmptyView().sheet(item: $z.invita) { InvitaV(q: $0).environmentObject(z).tint(.jamaica) })
         .background(EmptyView().sheet(item: $z.redManual) { RedManualV(red: $0).tint(.jamaica) })
         .background(EmptyView().fullScreenCover(isPresented: Binding(get: { !bienvenido }, set: { _ in })) { Bienvenida { bienvenido = true; z.bienvenido() }.environmentObject(z) })
     }
