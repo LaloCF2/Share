@@ -34,7 +34,9 @@ def toca(t, s=12, parte=False):
     ver(f'está el botón "{t}"', False); return False
 def limpia(): [os.remove('/tmp/recibe/' + f) for f in os.listdir('/tmp/recibe') if os.path.isfile('/tmp/recibe/' + f)]
 def baja(t):
-    if not d(text=t).exists and d(scrollable=True).exists: d(scrollable=True).scroll.to(text=t)
+    for _ in range(9):
+        if d(text=t).exists and d(text=t).info['bounds']['bottom'] < d.info['displayHeight'] * .86: break
+        d.swipe_ext('up', .45); time.sleep(.7)
     toca(t)
 # A veces el escritorio del emulador se traba al arrancar y tapa la app
 for _ in range(6):
