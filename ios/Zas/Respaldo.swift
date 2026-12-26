@@ -92,7 +92,7 @@ enum Galeria {
             while true {
                 if alto { return "Lo pausaste" }; var e: Equipo?; for _ in 0..<40 { e = Zas.yo.equipos[String(x.id.prefix(12))]; if e != nil || alto { break }; try? await Task.sleep(nanoseconds: 500_000_000) }
                 guard let q = e else { return "\(x.nombre) ya no está cerca. Abre Zas en los dos y sigue" }
-                let t: Traspaso = await withCheckedContinuation { k in Zas.yo.enviar(q, l, Modo(mudanza: x.mu), alEmpezar: { self.actual = $0 }) { k.resume(returning: $0) } }
+                let t: Traspaso = await withCheckedContinuation { k in Zas.yo.enviar(q, l, Modo(mudanza: x.mu), { k.resume(returning: $0) }, alEmpezar: { self.actual = $0 }) }
                 if t.estado == .listo { break }; if t.estado == .rechazado { return t.error }; if t.estado == .cancelado { return alto ? "Lo pausaste" : t.error }
                 vez += 1; if vez > 6 { return t.error ?? "Se cortó la conexión" }; try? await Task.sleep(nanoseconds: UInt64(vez) * 3_000_000_000)
             }

@@ -410,7 +410,8 @@ final class Nodo: @unchecked Sendable {
             let items = (o["items"] as? [Obj] ?? []).map { Item($0) }; guard !items.isEmpty, items.count <= 20000 else { throw Falla.red("oferta inválida") }
             let q = quien, clave = q.id + (o.s("x") ?? ""), previo = previa(clave, items)
             let mini = o.s("mini").flatMap { $0.count < 60000 ? $0 : nil }
-            let t = previo ?? Traspaso(x: o.s("x") ?? azar(8).hex, envia: false, con: q, items: items, mini: mini, modo: Modo(borra: Int(min(max(0, o.n("borra")), 604_800)), chat: o["ch"] as? Bool == true, mudanza: o.s("mu").map { String($0.prefix(40)) })); tr = t; let antes = t.canal; t.canal = c; t.via = c.via
+            let modo = Modo(borra: Int(min(max(0, o.n("borra")), 604_800)), chat: (o["ch"] as? Bool) == true, mudanza: o.s("mu").map { String($0.prefix(40)) })
+            let t = previo ?? Traspaso(x: o.s("x") ?? azar(8).hex, envia: false, con: q, items: items, mini: mini, modo: modo); tr = t; let antes = t.canal; t.canal = c; t.via = c.via
             // Si volvió por otro camino, el anterior tiene que soltar el archivo antes de seguir
             if let a = antes, a !== c { a.cerrar() }; for _ in 0..<100 where t.enUso { try await Task.sleep(nanoseconds: 100_000_000) }; t.enUso = true; mio = true; t.cortado = false
             let mu = t.modo.mudanza.map { q.id + $0 }

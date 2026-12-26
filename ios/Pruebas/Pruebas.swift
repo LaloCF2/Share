@@ -46,6 +46,28 @@ final class Pruebas: XCTestCase {
         let k = app.buttons["Callar"]; XCTAssert(k.waitForExistence(timeout: 12), "no sonó"); Thread.sleep(forTimeInterval: 0.6); foto("17-sonando"); k.tap()
         app.buttons["Más"].tap(); let p = app.buttons["Probar la conexión"]; XCTAssert(p.waitForExistence(timeout: 6)); p.tap(); XCTAssert(hay("mismo Wi-Fi", 15), "la prueba de conexión no terminó"); Thread.sleep(forTimeInterval: 1); foto("18-probar")
     }
+    /// Escribe, y la compu contesta.
+    func test8Chat() {
+        continueAfterFailure = true; abre([:]); app.tabBars.buttons["Chat"].tap(); let e = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Compu de prueba'")).firstMatch; XCTAssert(e.waitForExistence(timeout: 20), "no sale para platicar"); foto("20-chat"); e.tap()
+        let c = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Mensaje'")).firstMatch; XCTAssert(c.waitForExistence(timeout: 8)); c.tap(); c.typeText("Hola desde el iPhone"); app.buttons["Mandar"].tap(); XCTAssert(hay("Entregado", 15), "no se entregó")
+        FileManager.default.createFile(atPath: "/tmp/listo-chat", contents: nil); XCTAssert(app.buttons.containing(NSPredicate(format: "label CONTAINS 'mod nuevo'")).firstMatch.waitForExistence(timeout: 25), "no llegó la respuesta"); foto("21-platica" + sufijo)
+    }
+    /// Tres fotos: las mira antes de bajarlas y se queda con dos.
+    func test9VerAntes() {
+        continueAfterFailure = true; abre([:]); Thread.sleep(forTimeInterval: 2); FileManager.default.createFile(atPath: "/tmp/listo-ver", contents: nil); let v = app.buttons["Ver y elegir cuáles"]; XCTAssert(v.waitForExistence(timeout: 40), "no deja ver antes"); foto("22-oferta-ver"); v.tap()
+        let q = app.buttons["Quitar ver1.png"]; XCTAssert(q.waitForExistence(timeout: 10)); Thread.sleep(forTimeInterval: 2); foto("23-ver-antes"); q.tap(); foto("24-una-menos"); app.navigationBars.buttons["Listo"].tap(); let a = app.buttons["Aceptar 2"]; XCTAssert(a.waitForExistence(timeout: 6), "no cuenta bien"); a.tap(); XCTAssert(hay("Llegó de", 30), "no llegaron")
+    }
+    /// Una foto que se borra a los 10 segundos.
+    func testAFugaz() {
+        continueAfterFailure = true; abre([:]); Thread.sleep(forTimeInterval: 2); FileManager.default.createFile(atPath: "/tmp/listo-borra", contents: nil); let a = app.buttons["Aceptar"]; XCTAssert(a.waitForExistence(timeout: 40)); foto("25-oferta-borra"); a.tap()
+        let v = app.buttons["Ver"]; XCTAssert(v.waitForExistence(timeout: 20), "no quedó por ver"); foto("26-por-ver"); v.tap(); XCTAssert(app.buttons["Cerrar"].waitForExistence(timeout: 6)); Thread.sleep(forTimeInterval: 1.5); foto("27-se-borra"); XCTAssert(hay("Se borró", 16), "no se borró"); XCTAssertFalse(app.buttons["Ver"].exists)
+    }
+    /// Lo demás: la carpeta, lo guardado con Face ID, el cambio de teléfono y mandar a varios.
+    func testBPantallas() {
+        continueAfterFailure = true; abre(["ZAS_ARCHIVOS": "/tmp/envia/foto.png"]); Thread.sleep(forTimeInterval: 4); let b = app.buttons["Que se borre solo"]; XCTAssert(b.waitForExistence(timeout: 8)); b.tap(); Thread.sleep(forTimeInterval: 0.8); foto("28-borra"); app.buttons["Se ve 1 minuto"].tap(); Thread.sleep(forTimeInterval: 0.8); foto("29-bandeja-borra")
+        app.tabBars.buttons["Historial"].tap(); foto("30-historial"); app.buttons.containing(NSPredicate(format: "label CONTAINS 'Carpeta compartida'")).firstMatch.tap(); Thread.sleep(forTimeInterval: 1); foto("31-carpeta"); app.navigationBars.buttons.firstMatch.tap()
+        app.buttons.containing(NSPredicate(format: "label CONTAINS 'Con Face ID'")).firstMatch.tap(); Thread.sleep(forTimeInterval: 1.5); foto("32-face-id"); app.navigationBars.buttons.firstMatch.tap(); app.tabBars.buttons["Ajustes"].tap(); app.swipeUp(); let m = app.buttons["Cambiar de teléfono"]; if m.waitForExistence(timeout: 5) { m.tap(); Thread.sleep(forTimeInterval: 1); foto("33-mudanza") } else { XCTFail("no está Cambiar de teléfono") }
+    }
     /// La compu, que es de confianza, hace sonar a este iPhone.
     func test7Timbre() {
         continueAfterFailure = true; abre(["ZAS_CONFIAR": (try? String(contentsOfFile: "/tmp/id-timbre", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""]); Thread.sleep(forTimeInterval: 3); FileManager.default.createFile(atPath: "/tmp/listo-timbre", contents: nil)

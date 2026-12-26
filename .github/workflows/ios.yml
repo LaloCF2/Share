@@ -42,7 +42,7 @@ jobs:
           cd ios; xcodebuild build-for-testing -project Zas.xcodeproj -scheme Zas -destination "id=$D" -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- > /tmp/sim.log 2>&1 || { grep -E "error:" /tmp/sim.log | sort -u | cut -c1-300 | head -40; tail -20 /tmp/sim.log; exit 1; }
           R=$(ls /tmp/dd/Build/Products/*.xctestrun | head -1); P() { xcodebuild test-without-building -xctestrun "$R" -destination "id=$D" -only-testing:Pruebas/Pruebas/$1 >> /tmp/test.log 2>&1; echo "$1: $?"; }
           P test1Bienvenida
-          ($J recibir /tmp/recibe > /tmp/compa.txt 2>&1 &); sleep 3; cat /tmp/compa.txt; I=$(grep -o 'id=.*' /tmp/compa.txt | cut -c4-)
+          (ZAS_LLAVE=/tmp/llave-compu $J recibir /tmp/recibe > /tmp/compa.txt 2>&1 &); sleep 3; cat /tmp/compa.txt; I=$(grep -o 'id=.*' /tmp/compa.txt | cut -c4-)
           (dns-sd -R "Zas-${I:0:12}" _zas._tcp local 48900 "i=$I" "n=Compu de prueba" k=pc > /dev/null 2>&1 &)
           P test2Mandar; F=0
           cmp /tmp/envia/grande.bin /tmp/recibe/grande.bin && cmp /tmp/envia/foto.png /tmp/recibe/foto.png && echo "BIEN de iPhone a Kotlin" || { echo "FALLA de iPhone a Kotlin"; F=1; }; grep -v PASANDO /tmp/compa.txt | tail -5
@@ -53,8 +53,13 @@ jobs:
           P test4Lejos; P test5Album; P test6Ubicar; grep -c SUENA /tmp/compa.txt
           rm -f /tmp/listo-timbre; export ZAS_LLAVE=/tmp/llave-timbre; $J sonar 127.0.0.1:1 1 2>/dev/null | grep -o 'id=.*' | cut -c4- > /tmp/id-timbre; cat /tmp/id-timbre
           (while [ ! -f /tmp/listo-timbre ]; do sleep 1; done; $J sonar 127.0.0.1:48901 40 > /tmp/timbre.txt 2>&1) & P test7Timbre; sleep 2; grep TIMBRE /tmp/timbre.txt; unset ZAS_LLAVE
+          cuando() { rm -f $1; (while [ ! -f $1 ]; do sleep 1; done; sleep 2; shift; "$@" > /tmp/cuando.txt 2>&1) & }
+          export ZAS_LLAVE=/tmp/llave-ana ZAS_NOMBRE="Laptop de Ana"; for k in 0 1 2; do sips -r $((90*k)) /tmp/envia/foto.png --out /tmp/envia/ver$k.png > /dev/null 2>&1; done
+          cuando /tmp/listo-chat env ZAS_LLAVE=/tmp/llave-compu "ZAS_NOMBRE=Compu de prueba" $J chat 127.0.0.1:48901 "¿Ya viste el mod nuevo?"; P test8Chat; cat /tmp/cuando.txt; grep CHAT /tmp/compa.txt
+          cuando /tmp/listo-ver $J mandar 127.0.0.1:48901 /tmp/envia/ver0.png /tmp/envia/ver1.png /tmp/envia/ver2.png; P test9VerAntes; tail -2 /tmp/cuando.txt
+          cuando /tmp/listo-borra $J borra 127.0.0.1:48901 10 /tmp/envia/foto.png; P testAFugaz; tail -2 /tmp/cuando.txt; P testBPantallas; unset ZAS_LLAVE ZAS_NOMBRE
           xcrun simctl ui $D appearance dark; export TEST_RUNNER_SUFIJO=-oscuro; P test2Mandar; recibe
-          grep -E "error:|Test Case.*(passed|failed)" /tmp/test.log | sed "s|$GITHUB_WORKSPACE/||" | cut -c1-260 | head -40; ls /tmp/capturas-ios; exit $F
+          grep -E "error:|Test Case.*(passed|failed)" /tmp/test.log | sed "s|$GITHUB_WORKSPACE/||" | cut -c1-260 | head -60; ls /tmp/capturas-ios; exit $F
       - name: Capturas para revisar
         if: always()
         run: |

@@ -211,7 +211,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         let l = (varios ?? []).compactMap { equipos[$0] }, f = bandeja, m = Modo(borra: borra); varios = nil; guard !l.isEmpty else { return }
         l.forEach { enviar($0, f, m) }; if l.count > 1 { aviso = "Va para " + l.dropLast().map(\.nombre).joined(separator: ", ") + " y " + l.last!.nombre }
     }
-    func enviar(_ e: Equipo, _ f: [Fuente], _ modo: Modo = Modo(), alEmpezar: ((Traspaso) -> Void)? = nil, _ alFinal: ((Traspaso) -> Void)? = nil) {
+    func enviar(_ e: Equipo, _ f: [Fuente], _ modo: Modo = Modo(), _ alFinal: ((Traspaso) -> Void)? = nil, alEmpezar: ((Traspaso) -> Void)? = nil) {
         guard !f.isEmpty else { return }
         if modo.borra > 0 { if e.tipo == "nube" { aviso = "Lo que se borra solo no se puede guardar en la nube"; return }; if f.contains(where: { !["foto", "video", "texto", "enlace"].contains($0.item.c) }) { aviso = "Solo las fotos, los videos y los textos se pueden borrar solos"; return } }
         if modo.mudanza == nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); Vuelos.yo.lanzar(e.clave, f); Sonidos.envio() }

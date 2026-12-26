@@ -27,14 +27,14 @@ final class VideoLejos: NSObject, AVAssetResourceLoaderDelegate { let e: Entrant
     }
 }
 struct VerAntesV: View {
-    let e: Entrante; @Binding var no: Set<Int>; @Environment(\.dismiss) private var cerrar; @State private var grande: Int?
+    let e: Entrante; @Binding var no: Set<Int>; @Environment(\.dismiss) private var cerrar; @State private var grande: Cual?; private struct Cual: Identifiable { let id: Int }
     private var l: [Int] { e.traspaso.items.indices.filter { ["foto", "video"].contains(e.traspaso.items[$0].c) } }
     var body: some View {
-        NavigationView { ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], spacing: 6) { ForEach(l, id: \.self) { i in Celda(e: e, i: i, si: !no.contains(i), marca: { marcar(i) }, abrir: { grande = i }) } }.padding(8) }
+        NavigationView { ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], spacing: 6) { ForEach(l, id: \.self) { i in Celda(e: e, i: i, si: !no.contains(i), marca: { marcar(i) }, abrir: { grande = Cual(id: i) }) } }.padding(8) }
             .safeAreaInset(edge: .bottom) { Text("\(l.filter { !no.contains($0) }.count) de \(l.count) marcadas. Todavía no se descarga nada.").font(.footnote).foregroundStyle(.secondary).padding(10).frame(maxWidth: .infinity).background(.bar) }
             .navigationTitle("De \(e.traspaso.con.nombre)").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { let faltan = l.contains { no.contains($0) }; Button(faltan ? "Todas" : "Ninguna") { no = faltan ? no.subtracting(l) : no.union(l) } }; ToolbarItem(placement: .confirmationAction) { Button("Listo") { cerrar() } } }
-        }.navigationViewStyle(.stack).fullScreenCover(isPresented: Binding(get: { grande != nil }, set: { if !$0 { grande = nil } })) { GrandeV(e: e, l: l, i: grande ?? 0, no: $no, marcar: marcar) }.onAppear { if l.count == 1 { grande = l[0] } }
+        }.navigationViewStyle(.stack).fullScreenCover(item: $grande) { q in GrandeV(e: e, l: l, i: q.id, no: $no, marcar: marcar) }.onAppear { if l.count == 1 { grande = Cual(id: l[0]) } }
     }
     private func marcar(_ i: Int) { UISelectionFeedbackGenerator().selectionChanged(); if no.contains(i) { no.remove(i) } else { no.insert(i) } }
     private struct Celda: View { let e: Entrante, i: Int, si: Bool, marca: () -> Void, abrir: () -> Void; @State private var img: UIImage?
