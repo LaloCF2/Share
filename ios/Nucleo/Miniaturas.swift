@@ -9,6 +9,7 @@ enum Miniaturas {
         guard clase == "foto", let s = CGImageSourceCreateWithURL(u as CFURL, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: lado, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary).map { UIImage(cgImage: $0) }
     }
+    static func jpeg(_ f: Fuente, _ lado: CGFloat) async -> Data? { guard let u = f.url, f.item.c == "foto" || f.item.c == "video" else { return nil }; return await Task.detached { let r = f.raiz, a = r?.startAccessingSecurityScopedResource() ?? false; defer { if a { r?.stopAccessingSecurityScopedResource() } }; return de(u, f.item.c, lado)?.jpegData(compressionQuality: lado > 500 ? 0.84 : 0.74) }.value }
     static func enTexto(_ f: Fuente?) async -> String? {
         guard let f = f, let u = f.url else { return nil }
         return await Task.detached { de(u, f.item.c, 320)?.jpegData(compressionQuality: 0.7)?.base64EncodedString() }.value.flatMap { $0.count < 60000 ? $0 : nil }

@@ -27,6 +27,11 @@ struct Item: Codable, Equatable {
 
 struct Persona: Codable, Equatable { var id: String, nombre: String, tipo: String }
 
+/// Lo especial de un envío. [borra]: segundos que se puede ver antes de borrarse solo. [chat]: va en la plática. [mudanza]: a qué cambio de teléfono pertenece.
+struct Modo { var borra = 0, chat = false, mudanza: String? = nil }
+/// Un mensaje de la plática.
+struct Recado { let x: String, texto: String, cuando: Int64 }
+
 enum Estado: String, Codable { case conectando, esperando, pasando, listo, rechazado, cancelado, error
     var vivo: Bool { self == .conectando || self == .esperando || self == .pasando } }
 
@@ -57,10 +62,12 @@ struct Fuente: Identifiable {
     }
     /// La carpeta de la que cuelga: el permiso para leer lo da ella, no cada archivo.
     var raiz: URL? = nil
+    /// Para lo que se saca hasta el momento de mandarlo (una foto de la biblioteca). El archivo que da se borra al terminar.
+    var pedir: (() async throws -> URL)? = nil
 }
 
 final class Traspaso: ObservableObject, Identifiable, @unchecked Sendable {
-    let x: String, envia: Bool, items: [Item], mini: String?, total: Int64
+    let x: String, envia: Bool, items: [Item], mini: String?, total: Int64, modo: Modo
     var id: String { x + (envia ? "e" : "r") }
     // Estos los cambia solo el hilo principal
     @Published var con: Persona
@@ -77,14 +84,19 @@ final class Traspaso: ObservableObject, Identifiable, @unchecked Sendable {
     var via = "", cortado = false, mejorando = false, enUso = false
     /// Iba por Bluetooth y se cortó: se vuelve directo a él, sin gastar tiempo buscando otra vez por el Wi-Fi.
     var aBluetooth = false
+    /// Lo que quien recibe no quiso, y cuánto pesa.
+    var omitidos: Set<Int> = []
+    var fuera: Int64 = 0
+    /// Se guarda aparte, con huella o cara.
+    var aparte = false
     var pausado: Bool { estado == .pasando && (pausaMia || pausaOtro) }
     var quieto: Bool { pausaMia || pausaOtro }
     var sabePausar: Bool { estado == .pasando && (encargo || (canal?.version ?? 0) >= 2) }
     var canal: Canal?
     private var marcaT = Date.distantPast, marcaN: Int64 = 0
 
-    init(x: String, envia: Bool, con: Persona, items: [Item], mini: String? = nil) { self.x = x; self.envia = envia; self.con = con; self.items = items; self.mini = mini; total = items.reduce(0) { $0 + $1.s } }
-    var fraccion: Double { estado == .listo ? 1 : total == 0 ? 0 : min(1, Double(hecho) / Double(total)) }
+    init(x: String, envia: Bool, con: Persona, items: [Item], mini: String? = nil, modo: Modo = Modo()) { self.modo = modo; self.x = x; self.envia = envia; self.con = con; self.items = items; self.mini = mini; total = items.reduce(0) { $0 + $1.s } }
+    var fraccion: Double { estado == .listo ? 1 : total - fuera <= 0 ? 0 : min(1, max(0, Double(hecho - fuera) / Double(total - fuera))) }
     var faltan: Int64 { velocidad > 0 ? (total - hecho) / velocidad : -1 }
     func medir() {
         let t = Date(); if marcaT == .distantPast || hecho < marcaN { marcaT = t; marcaN = hecho; return }

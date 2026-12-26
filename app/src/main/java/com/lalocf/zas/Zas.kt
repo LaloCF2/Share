@@ -388,7 +388,7 @@ object Zas {
     fun mensajeBle(dev: android.bluetooth.BluetoothDevice, m: Map<String, Any?>) {
         val id = m.s("i") ?: return; if (id.length != 16 || id in ajustes.bloqueados || ajustes.ven == Ven.NADIE) return
         if (ajustes.ven == Ven.CONFIANZA && id !in ajustes.confianza) { radio.respuestas[dev.address] = "{\"no\":1}"; return }
-        if (m.s("t") == "junta") return Juntar.avisan(id)
+        if (m.s("t") == "junta") { Juntar.avisan(id); return }
         val bytes = m.n("b"); val nombre = (m.s("n") ?: "").filter { it >= ' ' }.take(30).ifEmpty { "Alguien" }
         radio.respuestas[dev.address] = "{}"
         // Nos busca y no nos alcanza por el Wi-Fi: le llamamos nosotros. La pregunta de aceptar viene después, como siempre
