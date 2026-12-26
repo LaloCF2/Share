@@ -30,9 +30,9 @@ import com.lalocf.zas.core.*
     if (borrar) AlertDialog({ borrar = false }, { TextButton({ Zas.historial.clear(); Zas.guardarHistorial(); borrar = false }) { Text("Borrar") } }, dismissButton = { TextButton({ borrar = false }) { Text("Cancelar") } }, title = { Text("¿Borrar el historial?") }, text = { Text("Lo que recibiste se queda en tu teléfono.") })
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Titulo("Historial") { if (Zas.historial.isNotEmpty()) IconButton({ borrar = true }) { Icon(Icons.Rounded.DeleteSweep, "Borrar el historial") } } }
-        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Cajon(Modifier.weight(1f), Icons.Rounded.FolderShared, "Carpeta compartida", if (nk == 0) "En todos tus aparatos" else if (nk == 1) "1 archivo" else "$nk archivos") { Zas.dentro = Dentro.Carpeta }
-            Cajon(Modifier.weight(1f), Icons.Rounded.Fingerprint, "Con huella", if (nh == 0) "Para lo delicado" else if (nh == 1) "1 cosa guardada" else "$nh cosas guardadas") { Zas.dentro = Dentro.Aparte } } }
+        item { Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Cajon(Modifier.weight(1f).fillMaxHeight(), Icons.Rounded.FolderShared, "Carpeta compartida", if (nk == 0) "En todos tus aparatos" else if (nk == 1) "1 archivo" else "$nk archivos") { Zas.dentro = Dentro.Carpeta }
+            Cajon(Modifier.weight(1f).fillMaxHeight(), Icons.Rounded.Fingerprint, "Con huella", if (nh == 0) "Para lo delicado" else if (nh == 1) "1 cosa guardada" else "$nh cosas guardadas") { Zas.dentro = Dentro.Aparte } } }
         if (Zas.historial.isNotEmpty()) item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("Todo", "Recibido", "Enviado").forEachIndexed { i, t -> FilterChip(filtro == i, { filtro = i }, { Text(t) }, shape = RoundedCornerShape(50)) } } }
         if (Zas.enlaces.isNotEmpty() && filtro != 1) item { Tarjeta { Text("Enlaces activos", Modifier.padding(start = 20.dp, top = 16.dp), style = MaterialTheme.typography.titleMedium)
             Zas.enlaces.forEachIndexed { i, e -> if (i > 0) Raya(); val h = (e.caduca - System.currentTimeMillis()) / 3_600_000; Renglon(Icons.Rounded.Link, e.nombre, if (h < 1) "Vence en menos de 1 hora" else if (h < 48) "Vence en $h horas" else "Vence en ${h / 24} días") { Zas.enlaceListo = e } } } }

@@ -20,7 +20,7 @@ from PIL import Image
 im = Image.effect_mandelbrot((1200, 900), (-2.2, -1.2, 1.0, 1.2), 60).convert('L'); Image.merge('RGB', (im.point(lambda v: min(255, v * 2)), im, im.point(lambda v: 255 - v))).save('/tmp/envia/foto.png')
 open('/tmp/envia/grande.bin', 'wb').write(os.urandom(80_000_000)); open('/tmp/envia/otro.bin', 'wb').write(os.urandom(3_000_000))
 os.environ['ZAS_LLAVE'] = '/tmp/llave'
-def otro(): return subprocess.Popen(['java', '-jar', JAR, 'recibir', '/tmp/recibe'], stdout=open('/tmp/compa.txt', 'a'), stderr=subprocess.STDOUT, env={**os.environ, 'ZAS_LLAVE': '/tmp/llave-compu'})
+def otro(): return subprocess.Popen(['java', '-jar', JAR, 'recibir', '/tmp/recibe'], stdout=open('/tmp/compa.txt', 'a'), stderr=subprocess.STDOUT, env={**os.environ, 'ZAS_LLAVE': '/tmp/llave-compu', 'ZAS_CARPETA': '/tmp/carpeta'})
 compa = otro(); sh('adb forward tcp:49900 tcp:48900')
 def mandar(*a, nombre='Laptop de Ana', llave='/tmp/llave'): sh('adb forward tcp:49900 tcp:48900'); return subprocess.Popen(['java', '-jar', JAR, 'mandar', '127.0.0.1:49900', *a], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, 'ZAS_NOMBRE': nombre, 'ZAS_LLAVE': llave})
 
@@ -110,7 +110,48 @@ try:
     ver('álbum: miniatura', urllib.request.urlopen(B + 'm/0', timeout=8).read()[:2] == b'\xff\xd8'); z = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(B + 'zip', timeout=20).read())); ver('álbum: zip', z.testzip() is None and len(z.namelist()) == 2); ver('álbum: cuenta', d(textContains='Ya llegaron 2').wait(timeout=8))
 except Exception as e: ver('álbum', False, repr(e))
 d.press('back'); time.sleep(1); ver('el álbum sigue abierto atrás', d(textContains='Álbum abierto').wait(timeout=8)); foto('album-atras'); d(text='Cerrar').click()
-adb('cmd uimode night yes'); toca('Compartir'); foto('oscuro'); toca('Compu de prueba'); time.sleep(1); foto('oscuro-elegir'); d.press('back'); toca('Ajustes'); foto('oscuro-ajustes'); toca('Compartir')
+# ---- Lo de la 0.4.0. Cada parte por su lado: si una falla, las demás se prueban
+def java(*a, llave='/tmp/llave-otra', nombre='Laptop de Ana'): sh('adb forward tcp:49900 tcp:48900'); return subprocess.Popen(['java', '-jar', JAR, *a], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**os.environ, 'ZAS_NOMBRE': nombre, 'ZAS_LLAVE': llave})
+def parte(f):
+    try: f()
+    except Exception as e: ver(f.__name__, False, repr(e)[:400])
+    d.app_start(PK); time.sleep(1)
+    for _ in range(4):
+        if d(text='Ajustes').exists: break
+        d.press('back'); time.sleep(.8)
+    d(text='Compartir').click(); time.sleep(.6)
+def chat():
+    toca('Chat'); time.sleep(1); foto('chat'); toca('Compu de prueba'); time.sleep(1); d(className='android.widget.EditText').set_text('Hola desde el Android'); time.sleep(.5); d(description='Mandar').click(); time.sleep(3)
+    ver('manda un mensaje', 'CHAT' in open('/tmp/compa.txt').read() and 'Hola desde el Android' in open('/tmp/compa.txt').read() and d(text='Entregado').wait(timeout=6))
+    p = java('chat', '127.0.0.1:49900', '¿Ya viste el mod nuevo?', llave='/tmp/llave-compu', nombre='Compu de prueba'); o, _ = p.communicate(timeout=30); ver('recibe un mensaje', 'CHAT si' in o and d(textContains='mod nuevo').wait(timeout=6), o[-300:]); foto('platica')
+    d(description='Grabar nota de voz').click(); time.sleep(3); g = d(textContains='Grabando').exists; foto('grabando')
+    if g: d(description='Mandar la nota').click(); time.sleep(4); v = '/tmp/recibe/Notas de voz'; ver('manda una nota de voz', os.path.isdir(v) and any(os.path.getsize(f'{v}/{x}') > 500 for x in os.listdir(v)), sh('ls -R /tmp/recibe')); foto('nota')
+    else: print('el emulador no tiene micrófono')
+def antes():
+    for k in range(3): Image.open('/tmp/envia/foto.png').rotate(90 * (k + 1), expand=True).resize((800 + k, 700)).save(f'/tmp/envia/ver{k}.png')
+    adb('rm -f /sdcard/Pictures/Zas/ver*'); p = java('mandar', '127.0.0.1:49900', *[f'/tmp/envia/ver{k}.png' for k in range(3)]); toca('Ver y elegir cuáles', 25); time.sleep(3); foto('ver-antes'); d(description='Quitar ver1.png').click(); time.sleep(.5); d(description='ver0.png').click(); time.sleep(2.5); foto('ver-grande'); d(description='Cerrar').click(); time.sleep(.6); toca('Listo'); time.sleep(.6); foto('aceptar-dos'); toca('Aceptar 2')
+    o, _ = p.communicate(timeout=60); time.sleep(1); l = adb('ls /sdcard/Pictures/Zas' if API >= 29 else 'ls /sdcard/Download/Zas'); ver('ver antes y quedarse con dos', p.returncode == 0 and 'ver0' in l and 'ver1' not in l and 'ver2' in l, o[-200:] + l)
+def fugaz():
+    p = java('borra', '127.0.0.1:49900', '10', '/tmp/envia/foto.png'); ver('avisa que se borra', d(textContains='luego se borra').wait(timeout=25)); foto('oferta-borra'); toca('Aceptar'); o, _ = p.communicate(timeout=30); ver('queda pendiente de ver', d(textContains='que se borra').wait(timeout=8)); foto('por-ver'); d(text='Ver').click(); time.sleep(2); ver('se abre con su tiempo', d(textContains='De Laptop').wait(timeout=5)); foto('captura-bloqueada')
+    ver('se borra sola', d(textContains='De Laptop').wait_gone(timeout=14)); time.sleep(1); ver('ya no queda', not d(text='Ver').exists)
+def huella():
+    adb('locksettings set-pin 1234'); p = java('mandar', '127.0.0.1:49900', '/tmp/envia/ver2.png'); d(textContains='bandeja con huella').wait(timeout=25); d(textContains='bandeja con huella').click(); toca('Aceptar'); p.communicate(timeout=30); time.sleep(1); toca('Historial'); time.sleep(1); foto('historial-nuevo'); toca('Con huella'); time.sleep(3); adb('input text 1234'); adb('input keyevent 66'); time.sleep(2.5)
+    ver('abre con el PIN', d(textContains='ver2').wait(timeout=8), [x.info['text'] for x in d(className='android.widget.TextView')][:12]); d.press('back'); adb('locksettings clear --old 1234')
+def carpeta():
+    os.makedirs('/tmp/carpeta', exist_ok=True); d(text='Compu de prueba').long_click(); toca('De confianza'); time.sleep(1); foto('aparato'); toca('Compartir mi carpeta'); time.sleep(1); d.press('back'); time.sleep(1); toca('Historial'); toca('Carpeta compartida'); time.sleep(1); foto('carpeta-vacia'); toca('Agregar'); time.sleep(1); toca('Copiado'); time.sleep(1)
+    ver('mete algo a la carpeta', d(textStartsWith='Texto').wait(timeout=6) or d(textStartsWith='Enlace').exists); t0 = time.time()
+    while time.time() - t0 < 20 and not [x for x in os.listdir('/tmp/carpeta') if x[0] != '.']: time.sleep(.5)
+    ver('aparece en el otro', bool([x for x in os.listdir('/tmp/carpeta') if x[0] != '.']), sh('ls -la /tmp/carpeta')); time.sleep(1); foto('carpeta')
+def varios():
+    otra = subprocess.Popen(['java', '-jar', JAR, 'recibir', '/tmp/recibe2'], stdout=open('/tmp/compa2.txt', 'w'), stderr=subprocess.STDOUT, env={**os.environ, 'ZAS_LLAVE': '/tmp/llave-dos', 'ZAS_NOMBRE': 'Tele de la sala'}); time.sleep(2); pu = re.search(r'puerto=(\d+)', open('/tmp/compa2.txt').read())[1]
+    adb(f"am start -a android.intent.action.VIEW -d 'zas://conectar?h=10.0.2.2&p={pu}'"); ver('aparece el segundo', d(text='Tele de la sala').wait(timeout=20)); toca('Texto'); d(className='android.widget.EditText').set_text('para los dos'); time.sleep(1); toca('Agregar'); toca('A varios'); time.sleep(.5); d(text='Compu de prueba').click(); d(text='Tele de la sala').click(); time.sleep(.6); foto('a-varios'); toca('Mandar a los 2'); time.sleep(4)
+    ver('manda a los dos', all('para los dos' in open(f).read() for f in ('/tmp/compa.txt', '/tmp/compa2.txt'))); d(description='Quitar todo').click(); otra.kill()
+def dar():
+    toca('Ajustes'); baja('Pasarle Zas a alguien'); time.sleep(2); foto('pasar-zas'); u = next((x.info['text'] for x in d(textStartsWith='http://')), ''); B = f"http://127.0.0.1:49900/{u.rsplit('/', 1)[-1]}/"; pg = urllib.request.urlopen(B, timeout=8).read().decode(); open('/tmp/z.apk', 'wb').write(urllib.request.urlopen(B + 'Zas.apk', timeout=40).read()); ver('le pasa la app a otro', 'Bajar Zas' in pg and md5('/tmp/z.apk') == md5('app/build/outputs/apk/release/app-release.apk')); d.swipe_ext('up', .8); toca('Cerrar')
+def mudanza():
+    limpia(); toca('Ajustes'); baja('Cambiar de teléfono'); time.sleep(1.5); toca('Compu de prueba'); time.sleep(.5); foto('mudanza'); toca('Empezar'); time.sleep(1); ver('termina la mudanza', d(text='Ya pasó todo').wait(timeout=60)); foto('mudanza-lista'); ver('pasaron las fotos', len([x for x in os.listdir('/tmp/recibe') if x.endswith('.png')]) >= 3, os.listdir('/tmp/recibe')); toca('Listo')
+for f in (chat, antes, fugaz, huella, varios, dar, mudanza, carpeta): parte(f)
+adb('cmd uimode night yes'); toca('Chat'); time.sleep(1); foto('oscuro-chat'); toca('Historial'); time.sleep(1); foto('oscuro-historial'); toca('Compartir'); foto('oscuro'); toca('Compu de prueba'); time.sleep(1); foto('oscuro-elegir'); d.press('back'); toca('Ajustes'); foto('oscuro-ajustes'); toca('Compartir')
 adb('wm size 1600x2560'); adb('wm density 240'); time.sleep(3); adb('settings put system accelerometer_rotation 0'); adb('settings put system user_rotation 1'); time.sleep(3); foto('tablet'); adb('wm size reset'); adb('wm density reset')
 r = sh("adb logcat -d -b crash"); ver('sin cierres', PK not in r, r[-1500:]); compa.kill()
 print('TODO BIEN' if not fallas else f'{len(fallas)} FALLAS: {fallas}'); sys.exit(bool(fallas))
