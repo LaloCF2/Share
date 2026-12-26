@@ -48,17 +48,21 @@ import com.lalocf.zas.core.*
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
                     AnimatedContent(act.pagina, transitionSpec = { val d = if (targetState > initialState) 1 else -1; (slideInHorizontally(spring(.9f, 500f)) { it / 8 * d } + fadeIn(tween(180))) togetherWith fadeOut(tween(90)) }, label = "pagina") { p ->
-                        when (p) { 0 -> Compartir(ancho) { hoja = it }; 1 -> Historial { act.pagina = 0 }; else -> PaginaAjustes() }
+                        when (p) { 0 -> Compartir(ancho) { hoja = it }; 1 -> Charlas(); 2 -> Historial { act.pagina = 0 }; else -> PaginaAjustes() }
                     }
                 }
                 Barra(act)
             }
         }
+        AnimatedContent(Zas.dentro, transitionSpec = { (slideInHorizontally(spring(1f, 500f)) { it / 5 } + fadeIn(tween(180))) togetherWith (slideOutHorizontally(tween(160)) { it / 6 } + fadeOut(tween(140))) }, label = "dentro") { x -> if (x != null) PantallaDentro(act, x) else Spacer(Modifier) }
         CapaVuelos()
-        SnackbarHost(sn, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 84.dp)) { Snackbar(it, shape = RoundedCornerShape(24.dp)) }
+        SnackbarHost(sn, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = 84.dp)) { Snackbar(it, shape = RoundedCornerShape(24.dp)) }
     }
     HojaAbierta(hoja) { hoja = it }
     Zas.timbre?.let { HojaTimbre(it) }
+    Zas.juntos?.let { e -> HojaJuntos(e, { hoja = it }) { Zas.juntos = null } }
+    Zas.invita?.let { HojaInvita(it) }
+    Zas.fugaz?.let { Fugaz(it) }
     Zas.entrante?.let { HojaOferta(it) } ?: Zas.pedido?.let { HojaPedido(it) }
     if (Zas.web && !Zas.webOculta) HojaWeb()
     Zas.enlaceListo?.let { HojaEnlace(it) }
@@ -66,13 +70,13 @@ import com.lalocf.zas.core.*
 }
 
 @Composable private fun Barra(act: MainActivity) {
-    val cs = MaterialTheme.colorScheme; val l = listOf("Compartir" to Icons.Rounded.SwapHoriz, "Historial" to Icons.Rounded.History, "Ajustes" to Icons.Rounded.Tune)
+    val cs = MaterialTheme.colorScheme; val l = listOf("Compartir" to Icons.Rounded.SwapHoriz, "Chat" to Icons.Rounded.Forum, "Historial" to Icons.Rounded.History, "Ajustes" to Icons.Rounded.Tune)
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Row(Modifier.widthIn(max = 460.dp).fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Row(Modifier.widthIn(max = 460.dp).fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             l.forEachIndexed { i, (t, ic) -> val si = act.pagina == i
                 val c by animateColorAsState(if (si) cs.primary else cs.onSurfaceVariant, label = "c"); val f by animateColorAsState(if (si) cs.secondaryContainer else Color.Transparent, label = "f")
                 Column(Modifier.weight(1f).hundir { act.pagina = i }.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.clip(CircleShape).background(f).padding(horizontal = 20.dp, vertical = 4.dp)) { Icon(ic, null, tint = c) }
+                    Box(Modifier.clip(CircleShape).background(f).padding(horizontal = 18.dp, vertical = 4.dp)) { val nv = if (i == 1) Platicas.nuevas else 0; BadgedBox({ if (nv > 0) Badge { Text("$nv") } }) { Icon(ic, null, tint = c) } }
                     Text(t, style = MaterialTheme.typography.labelMedium, color = c)
                 }
             }
@@ -120,8 +124,8 @@ import com.lalocf.zas.core.*
                     Vaso(Zas.nodo.yo.id, Zas.tipo, -1f, false, false, Modifier.fillMaxSize(if (bajito) .5f else .3f))
                 }
                 Text("Buscando aparatos cerca", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                Text("Abre Zas en el otro aparato. Si no lo tiene, usa “Sin app”.", Modifier.padding(horizontal = 24.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
-                Faltantes()
+                Text("Abre Zas en el otro aparato y ya.", Modifier.padding(horizontal = 24.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
+                Faltantes(); TextButton({ Zas.darApp() }) { Text("¿No tiene Zas? Pásasela") }
             }
         } else FlowRow(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp), horizontalArrangement = Arrangement.Center, verticalArrangement = Arrangement.Center) {
             for (e in l) key(e.clave) {
@@ -130,9 +134,12 @@ import com.lalocf.zas.core.*
                 val t = Zas.traspasos.lastOrNull { (it.con.id.take(12) == e.clave) && (it.estado.vivo || System.currentTimeMillis() - it.fin < 2600) }
                 val lado = if (l.size <= 2) 124.dp else 92.dp
                 Column(Modifier.width(lado + 44.dp).padding(6.dp).graphicsLayer { scaleX = s; scaleY = s; alpha = s }.hundir(RoundedCornerShape(30.dp), largo = { h.performHapticFeedback(HapticFeedbackType.LongPress); abrir(Hoja.Aparato(e)) }) {
-                    if (Zas.bandeja.isEmpty()) abrir(Hoja.Elegir(e)) else { if (Zas.ajustes.vibrar) h.performHapticFeedback(HapticFeedbackType.LongPress); Zas.enviar(e, Zas.bandeja.toList()) }
+                    val vs = Zas.varios; if (vs != null) Zas.varios = if (e.clave in vs) vs - e.clave else vs + e.clave
+                    else if (Zas.bandeja.isEmpty()) abrir(Hoja.Elegir(e)) else { if (Zas.ajustes.vibrar) h.performHapticFeedback(HapticFeedbackType.LongPress); Zas.enviar(e, Zas.bandeja.toList(), Modo(Zas.borra)) }
                 }.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Vaso(e.id, e.tipo, if (t != null && (t.estado == Estado.PASANDO || t.estado == Estado.LISTO)) t.fraccion else -1f, t != null && (t.estado == Estado.CONECTANDO || t.estado == Estado.ESPERANDO), t?.estado == Estado.LISTO, Modifier.size(lado).onGloballyPositioned { Vuelos.aparatos[e.clave] = it.boundsInRoot().center })
+                    val sel = Zas.varios?.contains(e.clave)
+                    Box { Vaso(e.id, e.tipo, if (t != null && (t.estado == Estado.PASANDO || t.estado == Estado.LISTO)) t.fraccion else -1f, t != null && (t.estado == Estado.CONECTANDO || t.estado == Estado.ESPERANDO), t?.estado == Estado.LISTO, Modifier.size(lado).onGloballyPositioned { Vuelos.aparatos[e.clave] = it.boundsInRoot().center }.graphicsLayer { alpha = if (sel == false) .45f else 1f })
+                        if (sel != null) Icon(if (sel) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, if (sel) "Marcado" else "Sin marcar", Modifier.align(Alignment.TopEnd).size(32.dp).clip(CircleShape).background(cs.background).padding(2.dp), tint = if (sel) cs.primary else cs.onSurfaceVariant) }
                     Spacer(Modifier.height(6.dp)); Text(e.nombre.ifEmpty { "Zas" }, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(when { t == null -> if (e.tipo == "nube") "Tu nube" else if (e.porRed || e.porQr) "Mismo Wi-Fi" else "Por Bluetooth"; t.pausado -> "En pausa"; t.estado == Estado.CONECTANDO -> "Conectando"; t.estado == Estado.ESPERANDO -> "Esperando"; t.estado == Estado.PASANDO -> "${(t.fraccion * 100).toInt()} %"; t.estado == Estado.LISTO -> "Listo"; else -> "No pasó" }, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                 }
@@ -168,17 +175,19 @@ import com.lalocf.zas.core.*
 
 @Composable private fun EnCurso() {
     if (Zas.web && Zas.webOculta) Tarjeta { Renglon(Icons.Rounded.PhotoLibrary, Zas.nodo.web.album?.nombre ?: "Sin app", if (Zas.nodo.web.album != null) "Álbum abierto, ${Zas.aportes} recibidas" else "La página sigue abierta", fin = { TextButton({ Zas.cerrarWeb() }) { Text("Cerrar") } }) { Zas.webOculta = false } }
+    Zas.nReserva.let { for (x in Zas.reserva.lista().filter { it.borra > 0 && it.abierta == 0L }.take(3)) key(x.id) { Tarjeta { Renglon(Icons.Rounded.Timer, "${x.de} te mandó ${if (x.item.c == "foto") "una foto" else if (x.item.c == "video") "un video" else "un texto"} que se borra", "Se va a ver ${tiempo(x.borra)}. Ábrelo cuando estés listo.", fin = { TextButton({ Zas.fugaz = x }) { Text("Ver") } }) } } }
+    if (Mudanza.plan != null || Mudanza.termino) TarjetaMudanza()
     for (p in Zas.espera) key(p.x) { if (!p.va) Tarjeta { Renglon(Icons.Rounded.Schedule, "Para ${p.nombre}, cuando aparezca", resumen(p.cosas.map { it.first }), fin = { IconButton({ Zas.yaNoEsperar(p) }) { Icon(Icons.Rounded.Close, "Ya no mandarlo") } }) } }
     NoEstan()
     @Suppress("UNUSED_EXPRESSION") Zas.pulso
-    val cs = MaterialTheme.colorScheme; val l = Zas.traspasos.filter { it.estado.vivo && !(it.estado == Estado.ESPERANDO && !it.envia) || (!it.estado.vivo && System.currentTimeMillis() - it.fin < 9000 && it.estado != Estado.LISTO) || (it.estado == Estado.LISTO && !it.envia && System.currentTimeMillis() - it.fin < 9000) }.takeLast(3)
+    val cs = MaterialTheme.colorScheme; val l = Zas.traspasos.filter { !(it.modo.mudanza != null && it.envia) && !(it.modo.chat && !it.estado.vivo) && !(it.modo.borra > 0 && !it.envia && it.estado == Estado.LISTO) }.filter { it.estado.vivo && !(it.estado == Estado.ESPERANDO && !it.envia) || (!it.estado.vivo && System.currentTimeMillis() - it.fin < 9000 && it.estado != Estado.LISTO) || (it.estado == Estado.LISTO && !it.envia && System.currentTimeMillis() - it.fin < 9000) }.takeLast(3)
     LaunchedEffect(l.size, Zas.traspasos.size) { kotlinx.coroutines.delay(9200); Zas.pulso++ }
     val c = LocalContext.current
     for (t in l) key(t.x) { Tarjeta(relleno = PaddingValues(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(when (t.estado) { Estado.LISTO -> "Llegó de ${t.con.nombre}"; Estado.CONECTANDO -> "Conectando con ${t.con.nombre}"; Estado.ESPERANDO -> "Esperando a que ${t.con.nombre} acepte"; Estado.PASANDO -> if (t.cortado) "Volviendo a conectar con ${t.con.nombre}" else if (t.pausaOtro) "${t.con.nombre} lo pausó" else if (t.pausaMia) "En pausa" else (if (t.con.tipo == "enlace") "Subiendo " else if (t.envia) "Mandando a " else "Recibiendo de ") + t.con.nombre; else -> t.error ?: "No pasó" }, style = MaterialTheme.typography.titleMedium)
-                Text(when (t.estado) { Estado.PASANDO -> if (t.pausado) "${peso(t.hecho)} de ${peso(t.total)}" else listOf("${peso(t.hecho)} de ${peso(t.total)}", if (t.velocidad > 0) "${peso(t.velocidad)}/s" + (if (t.via == "bluetooth") " por Bluetooth" else "") else "", cuanto(t.faltan)).filter { it.isNotEmpty() }.joinToString(", "); Estado.ESPERANDO -> t.pin?.let { "Debe ver el código $it" } ?: resumen(t.items); else -> resumen(t.items) }, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                Text(when (t.estado) { Estado.LISTO -> "Llegó de ${t.con.nombre}"; Estado.CONECTANDO -> "Conectando con ${t.con.nombre}"; Estado.ESPERANDO -> "Esperando a que ${t.con.nombre} acepte"; Estado.PASANDO -> if (t.cortado) "Volviendo a conectar con ${t.con.nombre}" else if (t.pausaOtro) "${t.con.nombre} lo pausó" else if (t.pausaMia) "En pausa" else (if (t.con.id == "respaldo") "Guardando fotos en " else if (t.modo.mudanza != null) "Pasando todo de " else if (t.con.tipo == "enlace") "Subiendo " else if (t.envia) "Mandando a " else "Recibiendo de ") + t.con.nombre; else -> t.error ?: "No pasó" }, style = MaterialTheme.typography.titleMedium)
+                Text(when (t.estado) { Estado.PASANDO -> if (t.pausado) "${peso(t.hecho - t.fuera)} de ${peso(t.total - t.fuera)}" else listOf("${peso(t.hecho - t.fuera)} de ${peso(t.total - t.fuera)}", if (t.velocidad > 0) "${peso(t.velocidad)}/s" + (if (t.via == "bluetooth") " por Bluetooth" else "") else "", cuanto(t.faltan)).filter { it.isNotEmpty() }.joinToString(", "); Estado.ESPERANDO -> t.pin?.let { "Debe ver el código $it" } ?: resumen(t.items); else -> resumen(t.items) }, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             }
             if (t.sabePausar) IconButton({ Zas.nodo.pausar(t, !t.pausaMia) }) { Icon(if (t.pausaMia) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (t.pausaMia) "Seguir" else "Pausar") }
             if (t.estado.vivo) IconButton({ Zas.nodo.cancelar(t) }) { Icon(Icons.Rounded.Close, "Cancelar") }
@@ -198,12 +207,17 @@ import com.lalocf.zas.core.*
     if (b.isEmpty()) Tarjeta(relleno = PaddingValues(14.dp)) { Text("¿Qué quieres mandar?", Modifier.padding(start = 8.dp, top = 4.dp, bottom = 10.dp), style = MaterialTheme.typography.titleMedium); Opciones(null, abrir) {} }
     else Tarjeta(relleno = PaddingValues(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text(resumen(b.map { it.item }), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis); val p = b.sumOf { it.item.s }; Text((if (p > 0) peso(p) + ". " else "") + "Toca a quién se lo mandas", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant) }
-            IconButton({ b.clear() }) { Icon(Icons.Rounded.Close, "Quitar todo") }
+            Column(Modifier.weight(1f)) { Text(resumen(b.map { it.item }), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis); val p = b.sumOf { it.item.s }; Text((if (p > 0) peso(p) + ". " else "") + (if (Zas.varios != null) "Marca a quiénes" else "Toca a quién se lo mandas"), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant) }
+            IconButton({ b.clear(); Zas.borra = 0; Zas.varios = null }) { Icon(Icons.Rounded.Close, "Quitar todo") }
         }
         LazyRow(Modifier.padding(vertical = 14.dp).onGloballyPositioned { val r = it.boundsInRoot(); Vuelos.bandeja = androidx.compose.ui.geometry.Offset(r.left + r.width * .2f, r.center.y) }, horizontalArrangement = Arrangement.spacedBy(10.dp)) { itemsIndexed(b.take(40)) { i, f ->
             Box(Modifier.size(76.dp).hundir(RoundedCornerShape(20.dp)) { if (i < b.size) b.removeAt(i) }.semantics { contentDescription = "Quitar ${f.item.n}" }) { Mini(f, f.item.c, Modifier.fillMaxSize()) { Miniaturas.de(c, f) }
                 Icon(Icons.Rounded.Close, null, Modifier.align(Alignment.TopEnd).padding(5.dp).size(20.dp).clip(CircleShape).background(Color(0x99000000)).padding(3.dp), tint = Color.White) } } }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Grande("Agregar", Modifier.weight(1f), suave = true) { abrir(Hoja.Elegir(null)) }; Grande("Enlace", Modifier.weight(1f), suave = true) { abrir(Hoja.Enlazar) }; Grande("Sin app", Modifier.weight(1f), suave = true) { Zas.abrirWeb() } }
+        val vs = Zas.varios
+        if (vs != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Grande("Cancelar", Modifier.weight(1f), suave = true) { Zas.varios = null }; Grande(if (vs.isEmpty()) "Marca a quiénes" else if (vs.size == 1) "Mandar a 1" else "Mandar a los ${vs.size}", Modifier.weight(1.5f), activo = vs.isNotEmpty()) { Zas.enviarAVarios() } }
+        else { Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (Zas.equipos.size > 1) FilterChip(false, { Zas.varios = emptySet() }, { Text("A varios", Modifier.padding(vertical = 8.dp)) }, leadingIcon = { Icon(Icons.Rounded.Groups, null) }, shape = CircleShape)
+            if (b.all { it.item.c in setOf("foto", "video", "texto", "enlace") }) FilterChip(Zas.borra > 0, { abrir(Hoja.Borra) }, { Text(if (Zas.borra > 0) "Se ve ${tiempo(Zas.borra)} y se borra" else "Que se borre solo", Modifier.padding(vertical = 8.dp)) }, leadingIcon = { Icon(Icons.Rounded.Timer, null) }, shape = CircleShape) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Grande("Agregar", Modifier.weight(1f), suave = true) { abrir(Hoja.Elegir(null)) }; Grande("Enlace", Modifier.weight(1f), suave = true) { abrir(Hoja.Enlazar) }; Grande("Sin app", Modifier.weight(1f), suave = true) { Zas.abrirWeb() } } }
     }
 }

@@ -1,1 +1,1 @@
-<paths xmlns:android="http://schemas.android.com/apk/res/android"><external-path name="descargas" path="Download/"/><cache-path name="cache" path="."/></paths>
+<paths xmlns:android="http://schemas.android.com/apk/res/android"><external-path name="descargas" path="Download/"/><external-files-path name="mios" path="."/><files-path name="aparte" path="abierto/"/><cache-path name="cache" path="."/></paths>

@@ -121,8 +121,9 @@ object Miniaturas {
         val k = "$u@$lado"; memoria.get(k)?.let { return it }
         val b = (try { if (Build.VERSION.SDK_INT >= 29 && u.scheme == "content") c.contentResolver.loadThumbnail(u, android.util.Size(lado, lado), null) else null } catch (_: Exception) { null })
             ?: (if (clase == "foto") achicar({ c.contentResolver.openInputStream(u)!! }, lado) else null) ?: (if (clase == "video") try { android.media.MediaMetadataRetriever().run { setDataSource(c, u); getFrameAtTime(1_000_000).also { release() } } } catch (_: Exception) { null } else null)
-        if (b != null) memoria.put(k, b); return b
+        if (b != null && lado <= 400) memoria.put(k, b); return b
     }
+    fun jpeg(c: Context, f: Fuente, lado: Int): ByteArray? = de(c, f, lado)?.let { b -> val e = lado.toFloat() / maxOf(b.width, b.height, lado); val p = if (e < 1f) Bitmap.createScaledBitmap(b, maxOf(1, (b.width * e).toInt()), maxOf(1, (b.height * e).toInt()), true) else b; java.io.ByteArrayOutputStream().also { p.compress(Bitmap.CompressFormat.JPEG, if (lado > 500) 84 else 74, it) }.toByteArray() }
     private fun achicar(abre: () -> InputStream, lado: Int): Bitmap? = try {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; abre().use { BitmapFactory.decodeStream(it, null, o) }
         o.inSampleSize = maxOf(1, minOf(o.outWidth, o.outHeight) / lado); o.inJustDecodeBounds = false; abre().use { BitmapFactory.decodeStream(it, null, o) }
@@ -155,7 +156,7 @@ class Guardado(private val c: Context) : Destino {
     @SuppressLint("InlinedApi") private fun crear(i: Item): Uri {
         val r = c.contentResolver; val sub = i.n.substringBeforeLast('/', ""); val nom = i.n.substringAfterLast('/')
         val g = Zas.ajustes.galeria && sub.isEmpty(); val ext = MimeTypeMap.getSingleton().getMimeTypeFromExtension(nom.substringAfterLast('.', "").lowercase())
-        fun meter(col: Uri, carpeta: String, m: String?) = r.insert(col, ContentValues().apply { put("_display_name", nom); if (m != null) put("mime_type", m); put("relative_path", carpeta); put("is_pending", 1); put("date_expires", System.currentTimeMillis() / 1000 + 7 * 86400) })
+        fun meter(col: Uri, carpeta: String, m: String?) = r.insert(col, ContentValues().apply { put("_display_name", nom); if (m != null) put("mime_type", m); put("relative_path", carpeta); put("is_pending", 1); if (i.d > 0 && col != MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)) put("datetaken", i.d); put("date_expires", System.currentTimeMillis() / 1000 + 7 * 86400) })
         val v = MediaStore.VOLUME_EXTERNAL_PRIMARY
         try { if (g && ext?.startsWith("image/") == true) meter(MediaStore.Images.Media.getContentUri(v), "Pictures/Zas", ext)?.let { return it }
             if (g && ext?.startsWith("video/") == true) meter(MediaStore.Video.Media.getContentUri(v), "Movies/Zas", ext)?.let { return it } } catch (_: Exception) {}
@@ -166,5 +167,8 @@ class Guardado(private val c: Context) : Destino {
         val k = clave(de, item); val u = previo(k) ?: throw IOException("no se pudo guardar")
         c.contentResolver.update(u, ContentValues().apply { put("is_pending", 0); putNull("date_expires") }, null, null); p.edit().remove(k).apply(); return u.toString()
     }
+    private val tengo = Tengo(c)
+    override fun yaTengo(de: String, item: Item) = tengo.hay(clave(de, item))
+    override fun anotar(de: String, item: Item, lugar: String) = tengo.pon(clave(de, item), lugar)
     @Suppress("DEPRECATION") override fun libre() = StatFs(Environment.getExternalStorageDirectory().path).availableBytes
 }

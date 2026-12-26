@@ -24,12 +24,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); setIntent(i); atender(i) }
     // Android puede tardar en llamar a onStop: para saber si hay que avisar, cuenta quién está al frente
     override fun onResume() { super.onResume(); Zas.alFrente = true; Avisos.quitarOferta(this) }
-    override fun onPause() { super.onPause(); Zas.alFrente = false; Zas.avisarPendiente() }
+    override fun onPause() { super.onPause(); Zas.alFrente = false; Zas.avisarPendiente(); Voz.parar(false); Voz.callar() }
     override fun onStart() { super.onStart(); Zas.enPantalla(true) }
-    override fun onStop() { super.onStop(); if (!isChangingConfigurations) Zas.enPantalla(false) }
+    override fun onStop() { super.onStop(); if (!isChangingConfigurations) { Zas.enPantalla(false); Zas.abierta = false; Zas.fugaz = null } }
+    @Deprecated("") override fun onActivityResult(q: Int, r: Int, d: Intent?) { @Suppress("DEPRECATION") super.onActivityResult(q, r, d); if (q == 77) { Huella.espera?.invoke(r == RESULT_OK); Huella.espera = null } }
 
     @Suppress("DEPRECATION") private fun atender(i: Intent?) {
-        if (i?.getStringExtra("ir") == "historial") pagina = 1
+        val ir = i?.getStringExtra("ir") ?: ""; if (ir == "historial") { pagina = 2; Zas.dentro = null } else if (ir.startsWith("chat:")) { pagina = 1; Zas.dentro = Dentro.Charla(ir.drop(5)) }
         when (i?.action) {
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
                 val u = if (i.action == Intent.ACTION_SEND) listOfNotNull(i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)) else i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: emptyList()
@@ -47,7 +48,7 @@ class MainActivity : ComponentActivity() {
         /** Entiende el QR de Zas (http://ip:puerto/clave#id) y los enlaces zas://conectar?h=ip&p=puerto&i=id */
         fun conectar(u: Uri) {
             // El QR de un álbum es para el navegador, tenga uno la app o no
-            if (u.scheme == "http" && u.fragment == "album") { try { Zas.ctx.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { Zas.decir("No hay navegador para abrir el álbum") }; return }
+            if (u.scheme == "http" && (u.fragment == "album" || u.fragment == "app")) { try { Zas.ctx.startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { Zas.decir("No hay navegador para abrir el enlace") }; return }
             if (u.scheme == "zas" && u.host == "para") return
             val ip: String; val p: Int; val id: String?
             if (u.scheme == "zas") { ip = u.getQueryParameter("h") ?: return; p = u.getQueryParameter("p")?.toIntOrNull() ?: return; id = u.getQueryParameter("i") }

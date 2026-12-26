@@ -35,6 +35,7 @@ object Avisos {
     fun canales(c: Context) { val m = c.getSystemService(NotificationManager::class.java)
         m.createNotificationChannel(NotificationChannel("ofertas", "Cuando te quieren mandar algo", NotificationManager.IMPORTANCE_HIGH))
         m.createNotificationChannel(NotificationChannel("llego", "Lo que llegó", NotificationManager.IMPORTANCE_DEFAULT))
+        m.createNotificationChannel(NotificationChannel("mensajes", "Mensajes", NotificationManager.IMPORTANCE_HIGH))
         m.createNotificationChannel(NotificationChannel("busca", "Cuando buscan este teléfono", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(false) })
         m.createNotificationChannel(NotificationChannel("avance", "Avance de los envíos", NotificationManager.IMPORTANCE_LOW))
         m.createNotificationChannel(NotificationChannel("fijo", "Listo para recibir", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) }) }
@@ -49,14 +50,16 @@ object Avisos {
         Miniaturas.deTexto(mini)?.let { n.setLargeIcon(it).setStyle(NotificationCompat.BigPictureStyle().bigPicture(it).bigLargeIcon(null as android.graphics.Bitmap?)) }; sale(c, 2, n.build())
     }
     fun buscan(c: Context, n: String) { if (!Zas.alFrente) sale(c, 5, base(c, "busca").setContentTitle("$n busca este teléfono").setContentText("Toca para que deje de sonar").setPriority(NotificationCompat.PRIORITY_MAX).setCategory(NotificationCompat.CATEGORY_ALARM).setOngoing(true).setContentIntent(boton(c, "callar")).addAction(0, "Aquí está", boton(c, "callar")).build()) }
+    fun mensaje(c: Context, p: Platica, t: String) = sale(c, 4000 + (p.id.hashCode() and 0xfff), base(c, "mensajes").setContentTitle(p.nombre).setContentText(t).setStyle(NotificationCompat.BigTextStyle().bigText(t.take(400))).setCategory(NotificationCompat.CATEGORY_MESSAGE).setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true).setContentIntent(abrir(c, "chat:${p.id}")).build())
+    fun quitarMensaje(c: Context, id: String) = c.getSystemService(NotificationManager::class.java).cancel(4000 + (id.hashCode() and 0xfff))
     fun quitarBuscan(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(5)
     fun simple(c: Context, t: String, d: String) = sale(c, 60 + (t.hashCode() and 0xff), base(c, "llego").setContentTitle(t).setContentText(d).setAutoCancel(true).setContentIntent(abrir(c)).build())
     fun quitarOferta(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(2)
     fun avance(c: Context, t: Traspaso) = sale(c, 3, base(c, "avance").setContentTitle((if (t.envia) "Mandando a " else "Recibiendo de ") + t.con.nombre).setContentText(resumen(t.items) + if (t.pausado) ", en pausa" else ", ${peso(t.velocidad)}/s").setProgress(100, (t.fraccion * 100).toInt(), false).setOngoing(true).setSilent(true).setContentIntent(abrir(c)).build())
     fun sinAvance(c: Context) = c.getSystemService(NotificationManager::class.java).cancel(3)
     fun llego(c: Context, t: Traspaso) { if (Zas.alFrente) return
-        val i = t.items[0]; val txt = if (i.enOferta && t.items.size == 1 && i.c != "wifi") i.v ?: "" else resumen(t.items)
-        sale(c, 100 + (t.x.hashCode() and 0xfff), base(c, "llego").setContentTitle("Llegó de ${t.con.nombre}").setContentText(txt).setStyle(NotificationCompat.BigTextStyle().bigText(txt.take(400))).setAutoCancel(true).setContentIntent(abrir(c, "historial")).build()) }
+        val i = t.items[0]; val txt = if (t.modo.borra > 0) "Se borra solo después de verlo" else if (t.aparte) "Quedó en la bandeja con huella" else if (i.enOferta && t.items.size == 1 && i.c != "wifi") i.v ?: "" else resumen(t.items)
+        sale(c, 100 + (t.x.hashCode() and 0xfff), base(c, "llego").setContentTitle("Llegó de ${t.con.nombre}").setContentText(txt).setStyle(NotificationCompat.BigTextStyle().bigText(txt.take(400))).setAutoCancel(true).setContentIntent(abrir(c, if (t.modo.borra > 0) "" else "historial")).build()) }
 }
 
 class Botones : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { when (i.action) {
@@ -95,7 +98,8 @@ object Acciones {
     fun uri(c: Context, l: String): Uri = if (l.startsWith("content:")) Uri.parse(l) else FileProvider.getUriForFile(c, "com.lalocf.zas.archivos", File(l))
     private fun ir(c: Context, i: Intent, falla: String) = try { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { Zas.decir(falla) }
 
-    fun abrir(c: Context, i: Item, lugar: String?) { when (i.c) {
+    fun abrir(c: Context, i: Item, lugar: String?) { if (lugar?.startsWith("aparte:") == true) { val x = Zas.reserva.buscar(lugar); if (x == null) Zas.decir("Ya se borró") else if (x.borra > 0) Zas.fugaz = x else Zas.dentro = Dentro.Aparte; return }
+        when (i.c) {
         "enlace" -> { val u = Uri.parse(i.v ?: ""); if (u.scheme?.lowercase() in setOf("http", "https", "mailto", "tel")) ir(c, Intent(Intent.ACTION_VIEW, u), "Ninguna app abre este enlace") else copiar(c, i.v ?: "") }
         "lugar" -> i.v?.let { v -> if (Regex("-?[\\d.]+,-?[\\d.]+").matches(v)) ir(c, Intent(Intent.ACTION_VIEW, Uri.parse("geo:$v?q=$v")), "No hay una app de mapas") }
         "texto" -> copiar(c, i.v ?: "")
@@ -106,7 +110,7 @@ object Acciones {
     fun aFunkVault(c: Context, i: Item, l: String) { val u = uri(c, l); ir(c, Intent(Intent.ACTION_SEND).setPackage("com.lalocf.funkvault").setType(if (i.n.endsWith(".rar", true)) "application/vnd.rar" else if (i.n.endsWith(".7z", true)) "application/x-7z-compressed" else "application/zip").putExtra(Intent.EXTRA_STREAM, u).apply { clipData = ClipData.newRawUri("", u) }.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "FunkVault no lo pudo abrir") }
     fun compartirTexto(c: Context, t: String) = ir(c, Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null), "No se pudo compartir")
     fun compartir(c: Context, r: Registro) {
-        val u = ArrayList(r.lugares.values.map { uri(c, it) }); val t = r.items.mapNotNull { it.v }.joinToString("\n")
+        if (r.lugares.values.any { it.startsWith("aparte:") }) return Zas.decir("Está en la bandeja con huella. Sácalo de ahí para compartirlo"); val u = ArrayList(r.lugares.values.map { uri(c, it) }); val t = r.items.mapNotNull { it.v }.joinToString("\n")
         val i = if (u.isEmpty()) Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t) else Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*").putParcelableArrayListExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         ir(c, Intent.createChooser(i, null), "No se pudo compartir")
     }

@@ -24,14 +24,16 @@ class Pendiente(val x: String, val id: String, val nombre: String, val tipo: Str
 /** Lo que se recuerda entre una vez y otra: conocidos, lo que está en espera, enlaces y Nimbo. */
 object Guardadito {
     private fun f(c: Context) = File(c.filesDir, "recuerdos.json")
-    fun cargar(c: Context) { try {
-        val o = Json.objeto(f(c).readText()); val z = Zas
-        o.objetos("conocidos").forEach { z.conocidos[it.s("i")!!] = (it.s("n") ?: "") to (it.s("k") ?: "") }
-        z.espera.addAll(o.objetos("espera").map { p -> Pendiente(p.s("x")!!, p.s("i")!!, p.s("n") ?: "", p.s("k") ?: "", p.objetos("c").map { Item.de(it) to (it.s("r") ?: "") }) }.filter { p -> p.cosas.all { (i, r) -> r.isEmpty() || File(r).length() == i.s } })
-        z.enlaces.addAll(o.objetos("enlaces").map { Enlace.de(it) }.filter { it.vivo })
-        o.objetos("vistos").forEach { Rastro.vistos[it.s("i")!!] = Visto(it.n("t"), (it["la"] as? Number)?.toDouble(), (it["lo"] as? Number)?.toDouble()) }
-        o.objetos("nimbo").firstOrNull()?.let { z.nimbo = Nimbo(it.s("ip")!!, it.n("p").toInt(), it.s("i")!!, it.s("n") ?: "Nimbo", it.s("h"), it.s("f") ?: "") }
-    } catch (_: Exception) {} }
+    /** Cada parte se lee por su lado: si una viene dañada, las demás no se pierden. */
+    fun cargar(c: Context) {
+        val o = try { Json.objeto(f(c).readText()) } catch (_: Exception) { return }; val z = Zas
+        fun cada(k: String, h: (Map<String, Any?>) -> Unit) = o.objetos(k).forEach { try { h(it) } catch (_: Exception) {} }
+        cada("conocidos") { z.conocidos[it.s("i")!!] = (it.s("n") ?: "") to (it.s("k") ?: "") }
+        cada("espera") { p -> val x = Pendiente(p.s("x")!!, p.s("i")!!, p.s("n") ?: "", p.s("k") ?: "", p.objetos("c").map { Item.de(it) to (it.s("r") ?: "") }); if (x.cosas.all { (i, r) -> r.isEmpty() || File(r).length() == i.s }) z.espera.add(x) }
+        cada("enlaces") { e -> Enlace.de(e).takeIf { it.vivo }?.let(z.enlaces::add) }
+        cada("vistos") { Rastro.vistos[it.s("i")!!] = Visto(it.n("t"), (it["la"] as? Number)?.toDouble(), (it["lo"] as? Number)?.toDouble()) }
+        cada("nimbo") { z.nimbo = Nimbo(it.s("ip")!!, it.n("p").toInt(), it.s("i")!!, it.s("n") ?: "Nimbo", it.s("h"), it.s("f") ?: "") }
+    }
     fun guardar(c: Context) {
         val z = Zas; val t = Json.texto(mapOf("conocidos" to z.conocidos.entries.toList().takeLast(60).map { mapOf("i" to it.key, "n" to it.value.first, "k" to it.value.second) },
             "espera" to z.espera.map { p -> mapOf("x" to p.x, "i" to p.id, "n" to p.nombre, "k" to p.tipo, "c" to p.cosas.map { (i, r) -> i.mapa() + ("r" to r) }) }, "enlaces" to z.enlaces.map { it.mapa() },

@@ -30,6 +30,8 @@ class Senal {
     }
     /** De 0 (apenas se siente) a 1 (pegado). */
     val nivel get() = ((valor + 95) / 50f).coerceIn(.04f, 1f)
+    /** Cuánto subió la señal en los últimos 5 segundos. */
+    @Synchronized fun subida() = valor - (antes.minOfOrNull { it.second } ?: valor)
     val viva get() = System.currentTimeMillis() - cuando < 9000
     /** 1: te acercas, -1: te alejas, 0: igual. */
     @Synchronized fun rumbo(): Int { val v = antes.firstOrNull()?.takeIf { cuando - it.first > 2000 } ?: return 0; val d = valor - v.second; return if (d > 3.5f) 1 else if (d < -3.5f) -1 else 0 }

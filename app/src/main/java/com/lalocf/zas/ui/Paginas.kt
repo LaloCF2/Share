@@ -25,10 +25,14 @@ import com.lalocf.zas.core.*
 
 @Composable fun Historial(volver: () -> Unit) {
     val c = LocalContext.current; val cs = MaterialTheme.colorScheme; var filtro by remember { mutableIntStateOf(0) }; var abierto by remember { mutableStateOf<String?>(null) }; var borrar by remember { mutableStateOf(false) }
+    Zas.nReserva; Zas.nCarpeta; val nk = Zas.carpeta.lista().size; val nh = Zas.reserva.lista().count { it.borra == 0 }
     val l = Zas.historial.filter { filtro == 0 || (filtro == 1) != it.envia }
     if (borrar) AlertDialog({ borrar = false }, { TextButton({ Zas.historial.clear(); Zas.guardarHistorial(); borrar = false }) { Text("Borrar") } }, dismissButton = { TextButton({ borrar = false }) { Text("Cancelar") } }, title = { Text("¿Borrar el historial?") }, text = { Text("Lo que recibiste se queda en tu teléfono.") })
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Titulo("Historial") { if (Zas.historial.isNotEmpty()) IconButton({ borrar = true }) { Icon(Icons.Rounded.DeleteSweep, "Borrar el historial") } } }
+        item { Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Cajon(Modifier.weight(1f), Icons.Rounded.FolderShared, "Carpeta compartida", if (nk == 0) "En todos tus aparatos" else if (nk == 1) "1 archivo" else "$nk archivos") { Zas.dentro = Dentro.Carpeta }
+            Cajon(Modifier.weight(1f), Icons.Rounded.Fingerprint, "Con huella", if (nh == 0) "Para lo delicado" else if (nh == 1) "1 cosa guardada" else "$nh cosas guardadas") { Zas.dentro = Dentro.Aparte } } }
         if (Zas.historial.isNotEmpty()) item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("Todo", "Recibido", "Enviado").forEachIndexed { i, t -> FilterChip(filtro == i, { filtro = i }, { Text(t) }, shape = RoundedCornerShape(50)) } } }
         if (Zas.enlaces.isNotEmpty() && filtro != 1) item { Tarjeta { Text("Enlaces activos", Modifier.padding(start = 20.dp, top = 16.dp), style = MaterialTheme.typography.titleMedium)
             Zas.enlaces.forEachIndexed { i, e -> if (i > 0) Raya(); val h = (e.caduca - System.currentTimeMillis()) / 3_600_000; Renglon(Icons.Rounded.Link, e.nombre, if (h < 1) "Vence en menos de 1 hora" else if (h < 48) "Vence en $h horas" else "Vence en ${h / 24} días") { Zas.enlaceListo = e } } } }
@@ -36,8 +40,8 @@ import com.lalocf.zas.core.*
         items(l, { it.x + it.envia }) { r -> val k = r.x + r.envia; val ab = abierto == k
             Tarjeta(Modifier.animateItem().animateContentSize()) {
                 Row(Modifier.clickable { if (r.items.size == 1 && !r.envia && r.listo) Acciones.abrir(c, r.items[0], r.lugares[0]) else abierto = if (ab) null else k }.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    val i = r.items.firstOrNull(); Mini(r.lugares[0] ?: k, i?.c ?: "archivo", Modifier.size(56.dp).clip(RoundedCornerShape(18.dp))) { r.lugares[0]?.let { Miniaturas.de(c, Acciones.uri(c, it), i?.c ?: "") } }
-                    Column(Modifier.weight(1f)) { Text(if (i != null && r.items.size == 1 && i.c in setOf("texto", "enlace")) i.v ?: "" else resumen(r.items), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val i = r.items.firstOrNull(); Mini(r.lugares[0] ?: k, i?.c ?: "archivo", Modifier.size(56.dp).clip(RoundedCornerShape(18.dp))) { r.lugares[0]?.takeIf { !it.startsWith("aparte:") }?.let { Miniaturas.de(c, Acciones.uri(c, it), i?.c ?: "") } }
+                    Column(Modifier.weight(1f)) { Text(if (i != null && r.items.size == 1 && i.c in setOf("texto", "enlace") || i != null && r.borra && r.items.size == 1) i.v ?: i.n else resumen(r.items), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text((if (r.envia) "A " else "De ") + r.con + ", " + hace(r.cuando), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                         if (!r.listo) Text(when (r.estado) { Estado.RECHAZADO -> "No lo aceptó"; Estado.CANCELADO -> "Cancelado"; else -> "Se cortó" }, style = MaterialTheme.typography.bodyMedium, color = cs.error) }
                     IconButton({ abierto = if (ab) null else k }) { Icon(if (ab) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (ab) "Cerrar" else "Ver más") }
@@ -62,6 +66,7 @@ import com.lalocf.zas.core.*
         Tarjeta {
             Interruptor("Recibir con la app cerrada", "Deja un aviso fijo pequeño. Gasta muy poca batería.", a.siempre) { a.siempre = it; if (!it) Servicio.apagar(c); Zas.refrescar() }; Raya()
             Interruptor("Fotos y videos a la galería", if (a.galeria) "Quedan en el álbum Zas" else "Quedan en Descargas, carpeta Zas", a.galeria) { a.galeria = it }; Raya()
+            Interruptor("Juntar los teléfonos", "Pones uno junto al otro, con Zas abierta en los dos, y se abre el envío", a.juntar) { a.juntar = it }; Raya()
             Interruptor("Copiar textos y enlaces", "Al llegar quedan listos para pegar", a.copiar) { a.copiar = it }
         }
         grupo("Apariencia")
@@ -74,7 +79,10 @@ import com.lalocf.zas.core.*
         if (a.confianza.isNotEmpty()) { grupo("De confianza"); Tarjeta { a.confianza.entries.forEachIndexed { i, (id, n) -> if (i > 0) Raya(); Renglon(Icons.Rounded.VerifiedUser, n, "Se acepta solo lo que mande", sabor(id), { TextButton({ a.confiar(id, n, false) }) { Text("Quitar") } }) } } }
         if (a.bloqueados.isNotEmpty()) { grupo("Bloqueados"); Tarjeta { a.bloqueados.entries.forEachIndexed { i, (id, n) -> if (i > 0) Raya(); Renglon(Icons.Rounded.Block, n, null, cs.onSurfaceVariant, { TextButton({ a.bloquear(id, n, false) }) { Text("Permitir") } }) } } }
         grupo("Nimbo")
-        Tarjeta { val n = Zas.nimbo; if (n == null) Renglon(Icons.Rounded.Cloud, "Conectar con Nimbo", "Para guardar en tu nube igual que se lo mandas a alguien") { nube = true } else Renglon(Icons.Rounded.Cloud, n.nombre, if ("nimbo" in Zas.equipos) "Conectada" else "Aparece cuando estén en el mismo Wi-Fi", fin = { TextButton({ Zas.ponerNimbo(null) }) { Text("Quitar") } }) }
+        Tarjeta { val n = Zas.nimbo; if (n == null) Renglon(Icons.Rounded.Cloud, "Conectar con Nimbo", "Para guardar en tu nube igual que se lo mandas a alguien") { nube = true } else Renglon(Icons.Rounded.Cloud, n.nombre, if ("nimbo" in Zas.equipos) "Conectada" else "Aparece cuando estén en el mismo Wi-Fi", fin = { TextButton({ Zas.ponerNimbo(null) }) { Text("Quitar") } })
+            if (n != null) { Raya(); FilaRespaldo() } }
+        grupo("Otro teléfono")
+        Tarjeta { Renglon(Icons.Rounded.PhonelinkSetup, "Cambiar de teléfono", "Pasa fotos, contactos y carpetas de un jalón") { Zas.dentro = Dentro.Mudar(null) }; Raya(); Renglon(Icons.Rounded.InstallMobile, "Pasarle Zas a alguien", "Con un QR, directo de tu teléfono y sin internet") { Zas.darApp() } }
         grupo("Acerca de")
         Tarjeta { Renglon(Icons.Rounded.Lock, "Cifrado de punta a punta", "Nada pasa por internet. En “Sin app” el navegador no puede cifrar: úsalo en un Wi-Fi de confianza."); Raya()
             Renglon(Icons.Rounded.Code, "Zas ${BuildConfig.VERSION_NAME}, de LaloCF", "Ver el código") { try { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/LaloCF2/Share"))) } catch (_: Exception) {} } }

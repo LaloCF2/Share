@@ -39,7 +39,9 @@ import com.journeyapps.barcodescanner.ScanOptions
 import com.lalocf.zas.*
 import com.lalocf.zas.core.*
 
-sealed class Hoja { data object Visible : Hoja(); data object Enlazar : Hoja(); data object Album : Hoja(); data object Nube : Hoja(); data object Escanear : Hoja(); data class Elegir(val para: Equipo?) : Hoja(); data class Aparato(val e: Equipo) : Hoja(); data object Aparatos : Hoja(); data class Ubicar(val e: Equipo) : Hoja(); data class Escribir(val para: Equipo?) : Hoja(); data class Wifi(val para: Equipo?) : Hoja(); data class Apps(val para: Equipo?) : Hoja() }
+sealed class Hoja { data object Visible : Hoja(); data object Enlazar : Hoja(); data object Album : Hoja(); data object Nube : Hoja(); data object Escanear : Hoja(); data class Elegir(val para: Equipo?) : Hoja(); data class Aparato(val e: Equipo) : Hoja(); data object Aparatos : Hoja(); data class Ubicar(val e: Equipo) : Hoja(); data class Escribir(val para: Equipo?) : Hoja(); data class Wifi(val para: Equipo?) : Hoja(); data class Apps(val para: Equipo?) : Hoja(); data object Borra : Hoja() }
+
+fun tiempo(s: Int) = when { s < 60 -> "$s segundos"; s < 3600 -> (s / 60).let { if (it == 1) "1 minuto" else "$it minutos" }; s < 86400 -> (s / 3600).let { if (it == 1) "1 hora" else "$it horas" }; else -> (s / 86400).let { if (it == 1) "1 día" else "$it días" } }
 
 @Composable fun Base(cerrar: () -> Unit, c: @Composable ColumnScope.() -> Unit) = ModalBottomSheet(cerrar, sheetState = rememberModalBottomSheetState(true), shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 22.dp, end = 22.dp, bottom = 24.dp), content = c)
@@ -55,6 +57,11 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
         null -> {}
         is Hoja.Escanear -> LaunchedEffect(Unit) { ir(null); escaner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false).setPrompt("Apunta al QR que sale en “Sin app” del otro aparato")) }
         is Hoja.Elegir -> Base({ ir(null) }) { Row(Modifier.padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) { Text(if (h.para != null) "¿Qué le mandas a ${h.para.nombre}?" else "Agregar", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall); if (h.para != null && h.para.tipo != "nube") IconButton({ ir(Hoja.Ubicar(h.para)) }) { Icon(Icons.Rounded.NearMe, "Ubicar a ${h.para.nombre}") } }; Opciones(h.para, { ir(it) }) { ir(null) } }
+        is Hoja.Borra -> Base({ ir(null) }) {
+            Text("Que se borre solo", style = MaterialTheme.typography.headlineSmall)
+            Text("Se ve dentro de Zas, no cae en la galería y se borra al acabarse el tiempo. En Android no deja tomar captura; en iPhone eso no se puede impedir, y nadie evita que le tomen foto a la pantalla con otro teléfono.", Modifier.padding(top = 4.dp, bottom = 12.dp), color = cs.onSurfaceVariant)
+            for ((s, t) in listOf(0 to "No, que se quede", 10 to "Se ve 10 segundos", 60 to "Se ve 1 minuto", 3600 to "Se ve 1 hora", 86400 to "Se ve 1 día")) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).clickable { Zas.borra = s; ir(null) }.padding(vertical = 14.dp, horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) { RadioButton(Zas.borra == s, null); Text(t, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.titleMedium) }
+        }
         is Hoja.Album -> Base({ ir(null) }) {
             var n by remember { mutableStateOf("") }; Text("Álbum entre varios", style = MaterialTheme.typography.headlineSmall)
             Text("Todos escanean un QR, suben sus fotos y se llevan las de los demás. No necesitan la app; lo que suban se guarda también en tu teléfono.", Modifier.padding(top = 4.dp, bottom = 14.dp), color = cs.onSurfaceVariant)
@@ -99,6 +106,9 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
             val e = Zas.equipos[h.e.clave] ?: h.e; val conf = e.id in Zas.ajustes.confianza
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) { Vaso(e.id, e.tipo, -1f, false, false, Modifier.size(72.dp)); Column { Text(e.nombre, style = MaterialTheme.typography.headlineSmall); Text(listOf(when (e.tipo) { "iphone" -> "iPhone"; "ipad" -> "iPad"; "tablet" -> "Tablet"; "pc", "mac" -> "Computadora"; else -> "Android" }, if (e.porRed || e.porQr) "en el mismo Wi-Fi" else "cerca por Bluetooth").joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant) } }
             Spacer(Modifier.height(14.dp)); Interruptor("De confianza", "Lo que mande se acepta solo, sin preguntarte", conf) { Zas.ajustes.confiar(e.id, e.nombre, it) }
+            if (e.id.length == 16) Renglon(null, "Platicar", "Mensajes y notas de voz, sin internet") { Platicas.con(e.id, e.nombre, e.tipo); Zas.dentro = Dentro.Charla(e.id); ir(null) }
+            if (conf && e.tipo != "nube") Interruptor("Compartir mi carpeta", "Lo que metas en ella aparece también en ${e.nombre}", e.id in Zas.ajustes.carpetaCon) { Zas.compartirCarpeta(e.id, it) }
+            Renglon(null, "Pasarle todo", "Fotos, contactos y carpetas, si es tu teléfono nuevo") { Zas.dentro = Dentro.Mudar(e); ir(null) }
             Renglon(null, "Ubicar", "Qué tan cerca está, hacerlo sonar y dónde lo viste") { ir(Hoja.Ubicar(e)) }
             Renglon(null, "Bloquear", "Deja de aparecer y no puede mandarte nada") { Zas.ajustes.bloquear(e.id, e.nombre, true); Zas.equipos.remove(e.clave); ir(null) }
             Spacer(Modifier.height(8.dp)); Grande("Mandarle algo", Modifier.fillMaxWidth()) { ir(Hoja.Elegir(e)) }
@@ -133,54 +143,61 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
     }
 }
 
-/** Todo lo que se puede mandar. */
-@Composable fun Opciones(para: Equipo?, ir: (Hoja) -> Unit, cerrar: () -> Unit) {
+/** Todo lo que se puede mandar. Con [a], lo escogido va a otro lado: una plática, la carpeta o la bandeja con huella. */
+@Composable fun Opciones(para: Equipo?, ir: (Hoja) -> Unit, a: ((List<Fuente>) -> Unit)? = null, cerrar: () -> Unit) {
     val c = LocalContext.current; val cs = MaterialTheme.colorScheme
-    fun uris(l: List<Uri>) { if (l.isEmpty()) return; cerrar(); Zas.fondo.execute { poner(l.mapNotNull { Cosas.deUri(c, it) }, para) } }
+    fun pon(l: List<Fuente>) { if (a == null) poner(l, para) else if (l.isEmpty()) Zas.decir("No se pudo leer") else Zas.principal.post { a(l) } }
+    fun uris(l: List<Uri>) { if (l.isEmpty()) return; cerrar(); Zas.fondo.execute { pon(l.mapNotNull { Cosas.deUri(c, it) }) } }
     val fotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(100)) { uris(it) }
     val archivos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris(it) }
-    val carpeta = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> if (u != null) { cerrar(); Zas.fondo.execute { val l = Cosas.carpeta(c, u); if (l.isEmpty()) Zas.decir("Esa carpeta está vacía") else poner(l, para) } } }
-    val contacto = rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { u -> if (u != null) { cerrar(); Zas.fondo.execute { poner(listOfNotNull(Cosas.contacto(c, u)), para) } } }
+    val carpeta = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> if (u != null) { cerrar(); Zas.fondo.execute { val l = Cosas.carpeta(c, u); if (l.isEmpty()) Zas.decir("Esa carpeta está vacía") else pon(l) } } }
+    val contacto = rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { u -> if (u != null) { cerrar(); Zas.fondo.execute { pon(listOfNotNull(Cosas.contacto(c, u))) } } }
     val pContacto = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) contacto.launch(null) else Zas.decir("Hace falta el permiso de contactos para poder mandar uno") }
-    val pLugar = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> if (r.values.any { it }) { cerrar(); lugar(c, para) } else Zas.decir("Hace falta el permiso de ubicación para mandar dónde estás") }
+    val pLugar = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> if (r.values.any { it }) { cerrar(); lugar(c, ::pon) } else Zas.decir("Hace falta el permiso de ubicación para mandar dónde estás") }
     val l = listOf<Triple<String, ImageVector, () -> Unit>>(
         Triple("Fotos", Icons.Rounded.Image) { fotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
         Triple("Archivos", Icons.Rounded.Description) { archivos.launch(arrayOf("*/*")) },
         Triple("Texto", Icons.Rounded.Notes) { ir(Hoja.Escribir(para)) },
         Triple("Contacto", Icons.Rounded.Person) { if (tiene(c, Manifest.permission.READ_CONTACTS)) contacto.launch(null) else pContacto.launch(Manifest.permission.READ_CONTACTS) },
         Triple("Copiado", Icons.Rounded.ContentPaste) { val d = c.getSystemService(ClipboardManager::class.java).primaryClip; val i = if ((d?.itemCount ?: 0) > 0) d!!.getItemAt(0) else null; val u = i?.uri; val t = i?.coerceToText(c)?.toString()
-            if (u != null) uris(listOf(u)) else if (t.isNullOrBlank()) Zas.decir("No hay nada copiado") else { cerrar(); poner(listOf(Cosas.textoLargo(c, t)), para) } },
+            if (u != null) uris(listOf(u)) else if (t.isNullOrBlank()) Zas.decir("No hay nada copiado") else { cerrar(); pon(listOf(Cosas.textoLargo(c, t))) } },
         Triple("App", Icons.Rounded.Android) { ir(Hoja.Apps(para)) },
         Triple("Carpeta", Icons.Rounded.Folder) { carpeta.launch(null) },
-        Triple("Ubicación", Icons.Rounded.Place) { if (tiene(c, Manifest.permission.ACCESS_FINE_LOCATION)) { cerrar(); lugar(c, para) } else pLugar.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
+        Triple("Ubicación", Icons.Rounded.Place) { if (tiene(c, Manifest.permission.ACCESS_FINE_LOCATION)) { cerrar(); lugar(c, ::pon) } else pLugar.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
         Triple("Wi-Fi", Icons.Rounded.Wifi) { ir(Hoja.Wifi(para)) },
-    ) + listOfNotNull<Triple<String, ImageVector, () -> Unit>>(
-        if (para == null) Triple("Álbum", Icons.Rounded.PhotoLibrary) { ir(Hoja.Album) } else null,
-        if (para == null && Zas.bandeja.isEmpty()) Triple("Sin app", Icons.Rounded.QrCode2) { Zas.abrirWeb() } else null)
+    ).filter { a == null || it.first !in setOf("Texto", "App", "Wi-Fi") } + listOfNotNull<Triple<String, ImageVector, () -> Unit>>(
+        if (para == null && a == null) Triple("Álbum", Icons.Rounded.PhotoLibrary) { ir(Hoja.Album) } else null,
+        if (para == null && a == null && Zas.bandeja.isEmpty()) Triple("Sin app", Icons.Rounded.QrCode2) { Zas.abrirWeb() } else null)
     for (fila in l.chunked(4)) Row(Modifier.fillMaxWidth()) { for ((t, i, f) in fila) Column(Modifier.weight(1f).hundir(RoundedCornerShape(20.dp), tocar = f).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Icon(i, null, Modifier.size(28.dp), tint = cs.primary); Text(t, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }; repeat(4 - fila.size) { Spacer(Modifier.weight(1f)) } }
 }
 
-@android.annotation.SuppressLint("MissingPermission") private fun lugar(c: android.content.Context, para: Equipo?) {
+@android.annotation.SuppressLint("MissingPermission") private fun lugar(c: android.content.Context, pon: (List<Fuente>) -> Unit) {
     val m = c.getSystemService(android.location.LocationManager::class.java); if (!androidx.core.location.LocationManagerCompat.isLocationEnabled(m)) return Zas.decir("Enciende la ubicación del teléfono")
     Zas.decir("Buscando dónde estás…"); val p = listOf("fused", "gps", "network").filter { try { m.isProviderEnabled(it) } catch (_: Exception) { false } }
     val pr = p.firstOrNull() ?: return Zas.decir("No se pudo saber dónde estás")
-    try { androidx.core.location.LocationManagerCompat.getCurrentLocation(m, pr, null as android.os.CancellationSignal?, c.mainExecutorCompat()) { l -> val x = l ?: p.firstNotNullOfOrNull { try { m.getLastKnownLocation(it) } catch (_: Exception) { null } }; if (x == null) Zas.decir("No se pudo saber dónde estás") else poner(listOf(Cosas.lugar(x.latitude, x.longitude)), para) } } catch (_: Exception) { Zas.decir("No se pudo saber dónde estás") }
+    try { androidx.core.location.LocationManagerCompat.getCurrentLocation(m, pr, null as android.os.CancellationSignal?, c.mainExecutorCompat()) { l -> val x = l ?: p.firstNotNullOfOrNull { try { m.getLastKnownLocation(it) } catch (_: Exception) { null } }; if (x == null) Zas.decir("No se pudo saber dónde estás") else pon(listOf(Cosas.lugar(x.latitude, x.longitude))) } } catch (_: Exception) { Zas.decir("No se pudo saber dónde estás") }
 }
 private fun android.content.Context.mainExecutorCompat() = androidx.core.content.ContextCompat.getMainExecutor(this)
 
 @Composable fun HojaOferta(e: Entrante) {
     val t = e.traspaso; val cs = MaterialTheme.colorScheme; var siempre by remember(e) { mutableStateOf(false) }; val img = remember(e) { Miniaturas.deTexto(t.mini)?.asImageBitmap() }
-    fun di(s: Boolean) { if (s && siempre) Zas.ajustes.confiar(t.con.id, t.con.nombre, true); e.responder(s) }
+    var aparte by remember(e) { mutableStateOf(false) }; var no by remember(e) { mutableStateOf(emptySet<Int>()) }; var ver by remember(e) { mutableStateOf(false) }; val b = t.modo.borra
+    fun di(s: Boolean) { if (s && siempre) Zas.ajustes.confiar(t.con.id, t.con.nombre, true); Zas.fondo.execute { e.responder(s, no, aparte) } }
+    if (ver) VerAntes(e, no, { no = it }) { ver = false }
+    val quedan = t.items.indices.filter { it !in no }.map { t.items[it] }
     Base({ di(false) }) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) { Vaso(t.con.id, t.con.tipo, -1f, false, false, Modifier.size(64.dp)); Text("${t.con.nombre} quiere mandarte algo", style = MaterialTheme.typography.headlineSmall) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) { Vaso(t.con.id, t.con.tipo, -1f, false, false, Modifier.size(64.dp)); Text(if (t.modo.mudanza != null) "${t.con.nombre} quiere pasarte todo lo suyo" else "${t.con.nombre} quiere mandarte algo", style = MaterialTheme.typography.headlineSmall) }
         Spacer(Modifier.height(18.dp))
-        if (img != null) Image(img, null, Modifier.fillMaxWidth().heightIn(max = 230.dp).clip(RoundedCornerShape(26.dp)), contentScale = ContentScale.Crop)
+        if (b > 0) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh).padding(18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) { Icon(Icons.Rounded.Timer, null, tint = cs.primary); Text("Se va a poder ver ${tiempo(b)} y luego se borra. No cae en tu galería.") }
+        else if (img != null) Image(img, null, Modifier.fillMaxWidth().heightIn(max = 230.dp).clip(RoundedCornerShape(26.dp)).clickable(e.puedeVer) { ver = true }, contentScale = ContentScale.Crop)
         else t.items.firstOrNull { it.c == "texto" || it.c == "enlace" }?.let { Text(it.v ?: "", Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHigh).padding(18.dp), maxLines = 6, overflow = TextOverflow.Ellipsis) }
-        Text(resumen(t.items) + (if (t.total > 0) ", ${peso(t.total)}" else ""), Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleMedium)
+        Text(if (t.modo.mudanza != null) "Va por partes. Esta trae ${resumen(t.items)}, y las demás entran sin preguntarte." else if (quedan.isEmpty()) "No elegiste nada" else resumen(quedan) + quedan.sumOf { it.s }.let { if (it > 0) ", ${peso(it)}" else "" }, Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleMedium)
         Text("Código ${t.pin}. Debe ser igual en el otro aparato.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-        Row(Modifier.padding(vertical = 10.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).toggleable(siempre, role = Role.Checkbox) { siempre = it }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(siempre, null, Modifier.padding(horizontal = 6.dp)); Text("Aceptar siempre lo que mande ${t.con.nombre}", Modifier.padding(start = 8.dp)) }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Grande("Rechazar", Modifier.weight(1f), suave = true) { di(false) }; Grande("Aceptar", Modifier.weight(1f)) { di(true) } }
+        if (e.puedeVer && t.modo.mudanza == null) Grande(if (t.items.size > 1) "Ver y elegir cuáles" else "Ver en grande", Modifier.fillMaxWidth().padding(top = 12.dp), suave = true) { ver = true }
+        if (b == 0 && t.modo.mudanza == null && !t.modo.chat) Row(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).toggleable(aparte, role = Role.Checkbox) { aparte = it }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(aparte, null, Modifier.padding(horizontal = 6.dp)); Text("Guardar en la bandeja con huella", Modifier.padding(start = 8.dp)) }
+        Row(Modifier.padding(bottom = 10.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).toggleable(siempre, role = Role.Checkbox) { siempre = it }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(siempre, null, Modifier.padding(horizontal = 6.dp)); Text("Aceptar siempre lo que mande ${t.con.nombre}", Modifier.padding(start = 8.dp)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Grande("Rechazar", Modifier.weight(1f), suave = true) { di(false) }; Grande(if (no.isEmpty()) "Aceptar" else "Aceptar ${quedan.size}", Modifier.weight(1f), activo = quedan.isNotEmpty()) { di(true) } }
     }
 }
 @Composable fun HojaPedido(p: Pedido) = Base({ p.responder(false) }) {
@@ -201,15 +218,15 @@ private fun android.content.Context.mainExecutorCompat() = androidx.core.content
 }
 
 @Composable fun HojaWeb() {
-    val alb = Zas.nodo.web.album
+    val alb = Zas.nodo.web.album; val app = Zas.nodo.web.app != null
     val c = LocalContext.current; val cs = MaterialTheme.colorScheme; val red = Zas.redPropia; val ip = red?.ip ?: Zas.misIps.firstOrNull(); var arma by remember { mutableStateOf(false) }
     val permisos = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     // Al soltar una red directa el sistema no avisa: se vuelve a leer la dirección para no enseñar un QR viejo
     LaunchedEffect(Unit) { while (true) { val l = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Zas.direcciones() }; if (l != Zas.misIps) Zas.misIps = l; kotlinx.coroutines.delay(2000) } }
     val n = Zas.bandeja.size
     Base({ Zas.webOculta = true }) {
-        Text(alb?.nombre ?: "Sin app", style = MaterialTheme.typography.headlineSmall)
-        Text(if (alb != null) "Que todos escaneen este QR. " + (if (Zas.aportes == 0) "Aquí vas a ver cuántas fotos llegan." else "Ya llegaron ${Zas.aportes}, y también están en tu teléfono.") else if (n > 0) "El otro escanea y descarga ${resumen(Zas.bandeja.map { it.item })}. También puede mandarte cosas." else "El otro escanea y te manda lo que quiera desde su navegador.", Modifier.padding(top = 4.dp, bottom = 16.dp), color = cs.onSurfaceVariant)
+        Text(if (app) "Pásale Zas" else alb?.nombre ?: "Sin app", style = MaterialTheme.typography.headlineSmall)
+        Text(if (app) "Que apunte su cámara al QR y toque Bajar Zas. Sale directo de tu teléfono, sin internet. Es para Android; en iPhone, Apple no deja instalar apps así." else if (alb != null) "Que todos escaneen este QR. " + (if (Zas.aportes == 0) "Aquí vas a ver cuántas fotos llegan." else "Ya llegaron ${Zas.aportes}, y también están en tu teléfono.") else if (n > 0) "El otro escanea y descarga ${resumen(Zas.bandeja.map { it.item })}. También puede mandarte cosas." else "El otro escanea y te manda lo que quiera desde su navegador.", Modifier.padding(top = 4.dp, bottom = 16.dp), color = cs.onSurfaceVariant)
         if (red != null) { Text("1. Que entre a esta red", style = MaterialTheme.typography.titleMedium); Text("Red ${red.ssid}\nContraseña ${red.clave}", Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             Qr("WIFI:T:WPA;S:${red.ssid};P:${red.clave};;", Modifier.widthIn(max = 230.dp).align(Alignment.CenterHorizontally), "QR para entrar a la red"); Text("2. Que abra esta página", Modifier.padding(top = 22.dp, bottom = 10.dp), style = MaterialTheme.typography.titleMedium) }
         if (ip != null) { val u = Zas.nodo.web.enlace(ip); Qr(u, Modifier.widthIn(max = if (red != null) 230.dp else 280.dp).align(Alignment.CenterHorizontally), "QR de la página"); Text(u.substringBefore('#'), Modifier.align(Alignment.CenterHorizontally).padding(12.dp).clickable { Acciones.copiar(c, u.substringBefore('#')) }, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)

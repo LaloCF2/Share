@@ -35,12 +35,13 @@ class Nimbo(val ip: String, val puerto: Int, val id: String, val nombre: String,
     }
     fun con(ip: String, puerto: Int) = Nimbo(ip, puerto, id, nombre, huella, ficha)
 
-    /** Sube a una carpeta de "Mi nube", en pedazos de 8 MB; si se corta, sigue donde iba. */
-    fun subir(l: List<Fuente>, t: Traspaso, raiz: String = "Zas") {
+    /** Sube a una carpeta de "Mi nube", en pedazos de 8 MB; si se corta, sigue donde iba. Con [saltar], lo que ya no se puede leer no detiene a lo demás. */
+    fun subir(l: List<Fuente>, t: Traspaso, raiz: String = "Zas", saltar: Boolean = false, hecha: (Int) -> Unit = {}) {
         var antes = 0L
         fun e(s: String) = URLEncoder.encode(s, "UTF-8")
-        for (f in l) {
-            val i = f.item; val carpeta = ("$raiz/" + i.n.substringBeforeLast('/', "")).trimEnd('/'); val n = i.n.substringAfterLast('/')
+        for ((num, f) in l.withIndex()) {
+            val i = f.item; if (saltar) try { f.abrir(0).close() } catch (_: Exception) { antes += i.s; t.hecho = antes; hecha(num); continue }
+            val carpeta = ("$raiz/" + i.n.substringBeforeLast('/', "")).trimEnd('/'); val n = i.n.substringAfterLast('/')
             val k = hex(sha("$carpeta|$n|${i.s}|${i.d}|${t.x}".toByteArray())).take(32); var off = 0L; var mal = 0
             while (true) try {
                 if (t.cancelado) throw Alto(false); while (t.pausaMia && !t.cancelado) Thread.sleep(200)
@@ -48,7 +49,7 @@ class Nimbo(val ip: String, val puerto: Int, val id: String, val nombre: String,
                 c.outputStream.use { o -> if (q > 0) f.abrir(off).use { en -> val b = ByteArray(128 * 1024); var p = 0L; while (p < q) { if (t.cancelado) throw Alto(false); val r = en.read(b, 0, minOf(b.size.toLong(), q - p).toInt()); if (r <= 0) throw Nodo.FuenteRota("$n cambió mientras se mandaba"); o.write(b, 0, r); p += r; t.hecho = antes + off + p; t.medir() } } }
                 val r = leer(c); if (r["listo"] == true) break; val v = r.n("tengo"); if (v == off && ++mal > 4) throw IOException("no avanza"); off = v
             } catch (x: IOException) { if (x is Alto || x is Nodo.Avisado || x is Nodo.FuenteRota || ++mal > 4) throw x; Thread.sleep(800L * mal); off = try { leer(abrir("GET", "subir?v=nube&id=$k")).n("tengo") } catch (_: IOException) { off } }
-            antes += i.s; t.hecho = antes
+            antes += i.s; t.hecho = antes; hecha(num)
         }
     }
 
