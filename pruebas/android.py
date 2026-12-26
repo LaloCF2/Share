@@ -28,6 +28,9 @@ d = u2.connect(); d.implicitly_wait(12); adb('settings put system font_scale 1.0
 def toca(t, s=12, parte=False):
     e = d(textContains=t) if parte else d(text=t)
     if e.wait(timeout=s): e.click(); return True
+    # El robot a veces se queda con la pantalla vieja en memoria
+    d.stop_uiautomator(); time.sleep(2)
+    if e.wait(timeout=6): print('     (hubo que refrescar para ver', t + ')'); e.click(); return True
     ver(f'está el botón "{t}"', False); return False
 def limpia(): [os.remove('/tmp/recibe/' + f) for f in os.listdir('/tmp/recibe') if os.path.isfile('/tmp/recibe/' + f)]
 def baja(t):
@@ -136,8 +139,8 @@ def antes():
     adb('rm -f /sdcard/Pictures/Zas/ver*'); p = java('mandar', '127.0.0.1:49900', *[f'/tmp/envia/ver{k}.png' for k in range(3)]); toca('Ver y elegir cuáles', 25); time.sleep(3); foto('ver-antes'); d(description='Quitar ver1.png').click(); time.sleep(.5); d(description='ver0.png').click(); time.sleep(2.5); foto('ver-grande'); d(description='Cerrar').click(); time.sleep(.6); toca('Listo'); time.sleep(.6); foto('aceptar-dos'); toca('Aceptar 2')
     o, _ = p.communicate(timeout=60); time.sleep(1); l = adb('ls /sdcard/Pictures/Zas' if API >= 29 else 'ls /sdcard/Download/Zas'); ver('ver antes y quedarse con dos', p.returncode == 0 and 'ver0' in l and 'ver1' not in l and 'ver2' in l, o[-200:] + l)
 def fugaz():
-    p = java('borra', '127.0.0.1:49900', '10', '/tmp/envia/foto.png'); ver('avisa que se borra', d(textContains='luego se borra').wait(timeout=25)); foto('oferta-borra'); toca('Aceptar'); o, _ = p.communicate(timeout=30); time.sleep(1); ver('queda pendiente de ver', d(textContains='que se borra').wait(timeout=8)); foto('por-ver'); d(text='Ver').click(); time.sleep(2); ver('se abre con su tiempo', d(textContains='De Laptop').wait(timeout=5)); foto('captura-bloqueada')
-    ver('se borra sola', d(textContains='De Laptop').wait_gone(timeout=14)); time.sleep(1); ver('ya no queda', not d(text='Ver').exists)
+    p = java('borra', '127.0.0.1:49900', '10', '/tmp/envia/foto.png'); ver('avisa que se borra', d(textContains='luego se borra').wait(timeout=25)); foto('oferta-borra'); toca('Aceptar'); o, _ = p.communicate(timeout=30); time.sleep(1); ver('queda pendiente de ver', d(textContains='que se borra').wait(timeout=8)); foto('por-ver'); d.jsonrpc.setConfigurator({'waitForIdleTimeout': 50}); d(text='Ver').click(); ver('se abre con su tiempo', d(textContains='De Laptop').wait(timeout=5)); foto('captura-bloqueada')
+    ver('se borra sola', d(textContains='De Laptop').wait_gone(timeout=14)); d.jsonrpc.setConfigurator({'waitForIdleTimeout': 10000}); time.sleep(1); ver('ya no queda', not d(text='Ver').exists)
 def huella():
     adb('locksettings set-pin 1234'); p = java('mandar', '127.0.0.1:49900', '/tmp/envia/ver2.png'); d(textContains='bandeja con huella').wait(timeout=25); d(textContains='bandeja con huella').click(); toca('Aceptar'); p.communicate(timeout=30); time.sleep(1); toca('Historial'); time.sleep(1); foto('historial-nuevo'); toca('Con huella'); time.sleep(3); adb('input text 1234'); adb('input keyevent 66'); time.sleep(2.5)
     ver('abre con el PIN', d(textContains='ver2').wait(timeout=8), [x.info['text'] for x in d(className='android.widget.TextView')][:12]); d.press('back'); adb('locksettings clear --old 1234')

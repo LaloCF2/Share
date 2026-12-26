@@ -87,6 +87,8 @@ final class Traspaso: ObservableObject, Identifiable, @unchecked Sendable {
     /// Lo que quien recibe no quiso, y cuánto pesa.
     var omitidos: Set<Int> = []
     var fuera: Int64 = 0
+    /// Lo que de verdad pasa, sin lo que no se quiso.
+    var quedan: [Item] { omitidos.isEmpty ? items : items.enumerated().filter { !omitidos.contains($0.offset) }.map(\.element) }
     /// Se guarda aparte, con huella o cara.
     var aparte = false
     var pausado: Bool { estado == .pasando && (pausaMia || pausaOtro) }

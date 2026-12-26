@@ -274,6 +274,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
         c.socket.soTimeout = 180_000
         // Antes de contestar, el otro puede querer ver lo que se le ofrece
         var r = c.leerJson(); while (r.s("t") == "mini" || r.s("t") == "trozo") { ensenar(c, t, fuentes, r); r = c.leerJson() }
+        if (r.s("t") == "no" && r.s("por") == "alto") throw Alto(true)
         if (r.s("t") == "no") throw Rechazo(r.s("por") ?: "rechazo")
         if (r.s("t") != "si") throw IOException("respuesta rara")
         val desde = (r["desde"] as? List<*>)?.map { (it as? Number)?.toLong() ?: 0L } ?: emptyList()
@@ -406,6 +407,8 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
             val items = o.objetos("items").map { Item.de(it) }
             if (items.isEmpty() || items.size > 20_000) throw IOException("oferta inválida")
             val quien = persona(c, h); val clave = quien.id + (o.s("x") ?: "")
+            // Si aquí ya se canceló y el aviso se perdió en el camino, el otro vuelve a llamar solo: se le repite que no
+            if (aceptadas[clave]?.cancelado == true) { c.json("t" to "no", "por" to "alto"); Thread.sleep(100); c.cerrar(); return }
             val previo = aceptadas[clave]?.takeIf { it.items == items && !it.cancelado }
             val tr = previo ?: Traspaso(o.s("x") ?: codigo(8), false, quien, items, o.s("mini")?.takeIf { it.length < 60_000 }, Modo(o.n("borra").coerceIn(0, 604_800).toInt(), o["ch"] == true, o.s("mu")?.take(40)))
             t = tr; val antes = tr.canal; tr.canal = c; tr.pin = c.pin; tr.via = c.via

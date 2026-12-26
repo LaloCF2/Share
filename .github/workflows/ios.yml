@@ -57,7 +57,10 @@ jobs:
           export ZAS_LLAVE=/tmp/llave-ana ZAS_NOMBRE="Laptop de Ana"; for k in 0 1 2; do sips -r $((90*k)) /tmp/envia/foto.png --out /tmp/envia/ver$k.png > /dev/null 2>&1; done
           cuando /tmp/listo-chat env ZAS_LLAVE=/tmp/llave-compu "ZAS_NOMBRE=Compu de prueba" $J chat 127.0.0.1:48901 "¿Ya viste el mod nuevo?"; P test8Chat; cat /tmp/cuando.txt; grep CHAT /tmp/compa.txt
           cuando /tmp/listo-ver $J mandar 127.0.0.1:48901 /tmp/envia/ver0.png /tmp/envia/ver1.png /tmp/envia/ver2.png; P test9VerAntes; tail -2 /tmp/cuando.txt
-          cuando /tmp/listo-borra $J borra 127.0.0.1:48901 10 /tmp/envia/foto.png; P testAFugaz; tail -2 /tmp/cuando.txt; P testBPantallas; unset ZAS_LLAVE ZAS_NOMBRE
+          cuando /tmp/listo-borra $J borra 127.0.0.1:48901 10 /tmp/envia/foto.png; P testAFugaz; tail -2 /tmp/cuando.txt; P testBPantallas
+          B=com.lalocf.zas; xcrun simctl privacy $D grant photos $B; xcrun simctl privacy $D grant contacts $B; P testCMudanza; ls -la /tmp/recibe | head -20
+          export ZAS_LLAVE=/tmp/llave-carpeta ZAS_CARPETA=/tmp/carpeta; $J sonar 127.0.0.1:1 1 2>/dev/null | grep -o 'id=.*' | cut -c4- > /tmp/id-carpeta; dd if=/dev/urandom of=/tmp/envia/otro.bin bs=1k count=700 2>/dev/null
+          cuando /tmp/listo-carpeta $J carpeta 127.0.0.1:48901 /tmp/envia/otro.bin; P testDCarpeta; cat /tmp/cuando.txt; cat /tmp/carpeta/Texto.txt; echo; unset ZAS_LLAVE ZAS_NOMBRE ZAS_CARPETA
           xcrun simctl ui $D appearance dark; export TEST_RUNNER_SUFIJO=-oscuro; P test2Mandar; recibe
           grep -E "error:|Test Case.*(passed|failed)" /tmp/test.log | sed "s|$GITHUB_WORKSPACE/||" | cut -c1-260 | head -60; ls /tmp/capturas-ios; exit $F
       - name: Capturas para revisar

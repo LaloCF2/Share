@@ -37,7 +37,7 @@ class DestinoCarpeta(val dir: File) : Destino {
  *   mandar <ip:puerto> <cosas>   manda archivos, o textos que empiecen con "texto:"
  *   borra <ip:puerto> <seg> <foto> manda algo que se borra solo
  *   chat <ip:puerto> <texto>     manda un mensaje
- *   carpeta <ip:puerto>          empareja la carpeta de ZAS_CARPETA
+ *   carpeta <ip:puerto> [cosas]  empareja la carpeta de ZAS_CARPETA, después de meterle esas cosas
  */
 object Compa {
     @JvmStatic fun main(a: Array<String>) {
@@ -71,7 +71,7 @@ object Compa {
         val (ip, p) = a[1].split(":")
         if (a[0] == "sonar") { val x = CountDownLatch(1); var r = ""; val para = n.sonar({ n.abrir(listOf(ip), p.toInt(), null) }) { println("TIMBRE $it"); r = it; if (it != "sonando") x.countDown() }; x.await(a[2].toLong(), java.util.concurrent.TimeUnit.SECONDS); para(); Thread.sleep(600); System.exit(if (r in setOf("sonando", "listo")) 0 else 1) }
         if (a[0] == "chat") { println("CHAT ${n.platicar(n.abrir(listOf(ip), p.toInt(), null), listOf(Recado(codigo(6), a[2], System.currentTimeMillis())))}"); System.exit(0) }
-        if (a[0] == "carpeta") { println("CARPETA ${n.emparejar(n.abrir(listOf(ip), p.toInt(), null), compartida!!)} ${compartida.lista().map { it.n }}"); System.exit(0) }
+        if (a[0] == "carpeta") { a.drop(2).forEach { compartida!!.meter(FuenteArchivo(File(it)), "Compu") }; println("CARPETA ${n.emparejar(n.abrir(listOf(ip), p.toInt(), null), compartida!!)} ${compartida.lista().map { it.n }}"); System.exit(0) }
         val borra = if (a[0] == "borra") a[2].toInt() else 0
         val f = a.drop(if (borra > 0) 3 else 2).map { if (it.startsWith("texto:")) FuenteTexto(Item(it.drop(6).take(60), 0, "text/plain", 0, if (it.drop(6).startsWith("http")) "enlace" else "texto", it.drop(6))) else FuenteArchivo(File(it), when (it.substringAfterLast('.')) { "png", "jpg" -> "foto"; "mp4" -> "video"; else -> "archivo" }, mime = when (it.substringAfterLast('.')) { "png" -> "image/png"; "jpg" -> "image/jpeg"; else -> "application/octet-stream" }) }
         n.vista = { x, _ -> (x as? FuenteArchivo)?.f?.takeIf { it.length() < 900_000 }?.readBytes() }

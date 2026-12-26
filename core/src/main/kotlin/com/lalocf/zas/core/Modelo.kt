@@ -77,6 +77,8 @@ class Traspaso(val x: String, val envia: Boolean, @Volatile var con: Persona, va
     /** Lo que quien recibe no quiso, y cuánto pesa. */
     @Volatile var omitidos: Set<Int> = emptySet(); internal set
     @Volatile var fuera = 0L; internal set
+    /** Lo que de verdad pasa, sin lo que no se quiso. */
+    val quedan get() = if (omitidos.isEmpty()) items else items.filterIndexed { i, _ -> i !in omitidos }
     /** Se guarda aparte, con huella. */
     @Volatile var aparte = false; internal set
     /** Por dónde va: "wifi", "directa" o "bluetooth". */

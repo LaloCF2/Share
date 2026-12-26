@@ -16,7 +16,7 @@ struct Oferta: View {
             else if let x = t.items.first(where: { $0.c == "texto" || $0.c == "enlace" }) { Text(x.v ?? "").font(.callout).lineLimit(6).frame(maxWidth: .infinity, alignment: .leading).padding(14).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
             else { Circulo(id: t.con.id, tipo: t.con.tipo, lado: 72) }
             Text("Código \(t.pin ?? ""). Debe ser igual en el otro aparato.").font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            if e.puedeVer && t.modo.mudanza == nil { Button(t.items.count > 1 ? "Ver y elegir cuáles" : "Ver en grande") { ver = true }.font(.subheadline.weight(.semibold)) }
+            if e.puedeVer && t.modo.mudanza == nil { Button(t.items.count > 1 ? "Ver y elegir cuáles" : "Ver en grande") { ver = true }.font(.subheadline.weight(.semibold)).tint(.jamaica) }
             if t.modo.borra == 0 && t.modo.mudanza == nil && !t.modo.chat { Toggle("Guardar con Face ID", isOn: $aparte).font(.subheadline).tint(.jamaica) }
             Toggle("Aceptar siempre lo que mande", isOn: $siempre).font(.subheadline).tint(.jamaica)
             HStack(spacing: 10) { Button("Rechazar") { e.responder(false) }.buttonStyle(Lleno(suave: true)); Button(no.isEmpty ? "Aceptar" : "Aceptar \(quedan.count)") { if siempre { z.confianza[t.con.id] = t.con.nombre }; e.responder(true, omitir: no, aparte: aparte) }.buttonStyle(Lleno()).disabled(quedan.isEmpty) }

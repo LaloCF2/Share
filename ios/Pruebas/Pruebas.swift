@@ -66,7 +66,18 @@ final class Pruebas: XCTestCase {
     func testBPantallas() {
         continueAfterFailure = true; abre(["ZAS_ARCHIVOS": "/tmp/envia/foto.png"]); Thread.sleep(forTimeInterval: 4); let b = app.buttons["Que se borre solo"]; XCTAssert(b.waitForExistence(timeout: 8)); b.tap(); Thread.sleep(forTimeInterval: 0.8); foto("28-borra"); app.buttons["Se ve 1 minuto"].tap(); Thread.sleep(forTimeInterval: 0.8); foto("29-bandeja-borra")
         app.tabBars.buttons["Historial"].tap(); foto("30-historial"); app.buttons.containing(NSPredicate(format: "label CONTAINS 'Carpeta compartida'")).firstMatch.tap(); Thread.sleep(forTimeInterval: 1); foto("31-carpeta"); app.navigationBars.buttons.firstMatch.tap()
-        app.buttons.containing(NSPredicate(format: "label CONTAINS 'Con Face ID'")).firstMatch.tap(); Thread.sleep(forTimeInterval: 1.5); foto("32-face-id"); app.navigationBars.buttons.firstMatch.tap(); app.tabBars.buttons["Ajustes"].tap(); app.swipeUp(); let m = app.buttons["Cambiar de teléfono"]; if m.waitForExistence(timeout: 5) { m.tap(); Thread.sleep(forTimeInterval: 1); foto("33-mudanza") } else { XCTFail("no está Cambiar de teléfono") }
+        app.buttons.containing(NSPredicate(format: "label CONTAINS 'Con Face ID'")).firstMatch.tap(); Thread.sleep(forTimeInterval: 1.5); foto("32-face-id"); app.navigationBars.buttons.firstMatch.tap(); abrirMudanza(); foto("33-mudanza")
+    }
+    func abrirMudanza() { app.tabBars.buttons["Ajustes"].tap(); let m = app.buttons["Cambiar de teléfono"]; for _ in 0..<5 where !(m.exists && m.isHittable) { app.swipeUp(velocity: .slow) }; XCTAssert(m.exists, "no está Cambiar de teléfono"); m.tap(); Thread.sleep(forTimeInterval: 1) }
+    /// Todas las fotos del simulador a la compu, y otra vez: la segunda ya no debe repetir nada en un Zas de verdad.
+    func testCMudanza() {
+        continueAfterFailure = true; abre([:]); Thread.sleep(forTimeInterval: 4); abrirMudanza(); let c = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Compu de prueba'")).firstMatch; XCTAssert(c.waitForExistence(timeout: 10)); c.tap(); let b = app.buttons["Empezar"]; if !b.isHittable { app.swipeUp() }; b.tap()
+        XCTAssert(hay("Ya pasó todo", 90), "no terminó la mudanza"); foto("34-mudanza-lista")
+    }
+    /// La carpeta se empareja con el motor de Kotlin en los dos sentidos.
+    func testDCarpeta() {
+        continueAfterFailure = true; abre(["ZAS_CARPETA": (try? String(contentsOfFile: "/tmp/id-carpeta", encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""]); Thread.sleep(forTimeInterval: 3); FileManager.default.createFile(atPath: "/tmp/listo-carpeta", contents: nil)
+        app.tabBars.buttons["Historial"].tap(); app.buttons.containing(NSPredicate(format: "label CONTAINS 'Carpeta compartida'")).firstMatch.tap(); XCTAssert(app.buttons.containing(NSPredicate(format: "label CONTAINS 'otro.bin'")).firstMatch.waitForExistence(timeout: 30), "no llegó lo de la compu"); foto("35-carpeta-llena")
     }
     /// La compu, que es de confianza, hace sonar a este iPhone.
     func test7Timbre() {

@@ -282,6 +282,7 @@ final class Nodo: @unchecked Sendable {
         c.limite(180); try await c.mandar(o); var r = try await c.leerJson()
         // Antes de contestar, el otro puede querer ver lo que se le ofrece
         while let k = r.s("t"), k == "mini" || k == "trozo" { try await ensenar(c, t, f, r); c.limite(180); r = try await c.leerJson() }
+        if r.s("t") == "no", r.s("por") == "alto" { throw Falla.alto(porElOtro: true) }
         if r.s("t") == "no" { throw Falla.rechazo(r.s("por") ?? "rechazo") }; guard r.s("t") == "si" else { throw Falla.red("respuesta rara") }
         let desde = (r["desde"] as? [NSNumber])?.map(\.int64Value) ?? []
         func inicia(_ i: Int) -> Int64 { i < desde.count ? min(max(0, desde[i]), t.items[i].s) : 0 }
@@ -397,6 +398,7 @@ final class Nodo: @unchecked Sendable {
     }
 
     private func previa(_ k: String, _ i: [Item]) -> Traspaso? { l.lock(); defer { l.unlock() }; if let t = aceptadas[k], t.items == i, !t.cancelado { return t }; return nil }
+    private func cancelada(_ k: String) -> Bool { l.lock(); defer { l.unlock() }; return aceptadas[k]?.cancelado == true }
     private func conocida(_ m: String) -> Bool { l.lock(); defer { l.unlock() }; return mudanzas.contains(m) }
     private func recordarMudanza(_ m: String) { l.lock(); mudanzas.insert(m); l.unlock() }
     private func recordar(_ k: String, _ t: Traspaso) { l.lock(); if aceptadas.count > 60 { aceptadas.removeAll() }; aceptadas[k] = t; l.unlock() }
@@ -409,6 +411,8 @@ final class Nodo: @unchecked Sendable {
             guard o.s("t") == "oferta" else { throw Falla.red("no ofreció nada") }
             let items = (o["items"] as? [Obj] ?? []).map { Item($0) }; guard !items.isEmpty, items.count <= 20000 else { throw Falla.red("oferta inválida") }
             let q = quien, clave = q.id + (o.s("x") ?? ""), previo = previa(clave, items)
+            // Si aquí ya se canceló y el aviso se perdió en el camino, el otro vuelve a llamar solo: se le repite que no
+            if cancelada(clave) { try await c.mandar(["t": "no", "por": "alto"]); try? await Task.sleep(nanoseconds: 150_000_000); c.cerrar(); return }
             let mini = o.s("mini").flatMap { $0.count < 60000 ? $0 : nil }
             let modo = Modo(borra: Int(min(max(0, o.n("borra")), 604_800)), chat: (o["ch"] as? Bool) == true, mudanza: o.s("mu").map { String($0.prefix(40)) })
             let t = previo ?? Traspaso(x: o.s("x") ?? azar(8).hex, envia: false, con: q, items: items, mini: mini, modo: modo); tr = t; let antes = t.canal; t.canal = c; t.via = c.via

@@ -69,6 +69,7 @@ enum Prueba {
         if e["ZAS_LISTO"] == "1" { UserDefaults.standard.set(true, forKey: "bienvenido"); UserDefaults.standard.set("iPhone de prueba", forKey: "nombre"); UserDefaults.standard.set(false, forKey: "fotos") }
         if let a = e["ZAS_ARCHIVOS"] { Task { @MainActor in Zas.yo.bandeja = a.split(separator: ":").compactMap { Fuente.archivo(URL(fileURLWithPath: String($0))) } } }
         if let i = e["ZAS_CONFIAR"], i.count == 16 { Task { @MainActor in Zas.yo.confianza[i] = "Compu de prueba" } }
+        if let i = e["ZAS_CARPETA"], i.count == 16 { Task { @MainActor in Zas.yo.confianza[i] = "Compu de prueba"; Zas.yo.carpetaCon = [i]; if Zas.yo.comun.lista().isEmpty { try? Zas.yo.comun.meter(Origen.comoArchivo(Item(n: "Texto", c: "texto", v: "del iPhone")), "iPhone de prueba") } } }
         if let u = e["ZAS_CONECTAR"].flatMap({ URL(string: $0) }) { Task { @MainActor in try? await Task.sleep(nanoseconds: 2_000_000_000); Zas.yo.conectar(u) } } }
 }
 #endif

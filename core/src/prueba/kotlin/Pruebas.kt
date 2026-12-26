@@ -180,6 +180,9 @@ fun main() {
         // Quien manda se va de golpe: la pregunta se quita sola
         val cn = Canal.cliente(Socket("127.0.0.1", b.n.puerto).also { it.tcpNoDelay = true }, a.n.yo); cn.json("t" to "hola", "v" to 3, "n" to "Vieja", "k" to "pc", "p" to 0); cn.leerJson(); cn.json("t" to "oferta", "x" to "abc", "items" to listOf(FuenteArchivo(c).item.mapa()))
         e = b.llegan.poll(5, TimeUnit.SECONDS)!!; ver("a una versión vieja no se le pide ver", !e.puedeVer); cn.cerrar(); val f0 = System.nanoTime(); while (e.pendiente && System.nanoTime() - f0 < 4e9) Thread.sleep(20); ver("si el otro se va, la pregunta se quita", !e.pendiente)
+        // El que recibe cancela, el aviso se pierde y el otro vuelve a llamar: no debe empezar otra vez
+        run { b.regla = { true }; val gx = arch("perdido.bin", 40_000_000); var n2 = 0; val tx = a.n.enviar(nadie, listOf(Lenta(gx)), null) { tt -> if (n2++ == 0) a.n.directo(L, b.n.puerto, null)(tt) else { Thread.sleep(50); a.n.directo(L, b.n.puerto, null)(tt) } }
+            while (tx.hecho < 9_000_000) Thread.sleep(5); val rx = b.recibidos().last(); rx.javaClass.getDeclaredField("cancelado").apply { isAccessible = true }.setBoolean(rx, true); tx.espera(30); ver("cancelar no se pierde aunque el aviso no llegue", tx.estado == Estado.CANCELADO && !File(b.dir, "perdido.bin").exists() && n2 == 2, "${tx.estado} ${tx.error} $n2"); b.regla = { null } }
         // Lo que se borra solo
         q = mandar(listOf(FuenteArchivo(fs[0], "foto")), Modo(borra = 1)); q.espera(); ver("sin reserva no se acepta lo que se borra solo", b.llegan.poll(1, TimeUnit.SECONDS)?.also { it.responder(true) } != null && q.espera().estado == Estado.RECHAZADO, q.estado)
         val rs = Reserva(File(base, "rsv")); b.n.reserva = rs; q = mandar(listOf(FuenteArchivo(fs[0], "foto"), FuenteTexto(Item("s", 0, "", 0, "texto", "secreto"))), Modo(borra = 1)); e = b.llegan.poll(5, TimeUnit.SECONDS)!!
