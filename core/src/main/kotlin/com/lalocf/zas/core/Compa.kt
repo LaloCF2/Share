@@ -13,16 +13,16 @@ class FuenteArchivo(val f: File, clase: String = "archivo", nombre: String = f.n
 }
 
 class DestinoCarpeta(val dir: File) : Destino {
-    private fun medias(de: String, i: Item) = File(dir, ".medias/" + hex(sha("$de|${i.n}|${i.s}|${i.d}".toByteArray()).copyOf(8)))
-    override fun avance(de: String, item: Item) = medias(de, item).length()
+    internal fun media(de: String, i: Item) = File(dir, ".medias/" + hex(sha("$de|${i.n}|${i.s}|${i.d}".toByteArray()).copyOf(8)))
+    override fun avance(de: String, item: Item) = media(de, item).length()
     override fun abrir(de: String, item: Item, desde: Long): OutputStream {
-        val f = medias(de, item); f.parentFile.mkdirs(); val r = RandomAccessFile(f, "rw"); r.setLength(desde); r.seek(desde)
+        val f = media(de, item); f.parentFile.mkdirs(); val r = RandomAccessFile(f, "rw"); r.setLength(desde); r.seek(desde)
         return object : OutputStream() { override fun write(b: Int) = r.write(b); override fun write(b: ByteArray, o: Int, n: Int) = r.write(b, o, n); override fun close() = r.close() }
     }
     override fun terminar(de: String, item: Item): String {
         var f = File(dir, item.n); var k = 1; f.parentFile.mkdirs()
         while (f.exists()) f = File(dir, item.n.substringBeforeLast('.', item.n) + " (${k++})" + item.n.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" })
-        val m = medias(de, item); if (!m.exists()) m.createNewFile(); if (!m.renameTo(f)) throw java.io.IOException("no se pudo guardar"); return f.path
+        val m = media(de, item); if (!m.exists()) m.createNewFile(); if (!m.renameTo(f)) throw java.io.IOException("no se pudo guardar"); return f.path
     }
     override fun libre() = dir.apply { mkdirs() }.usableSpace
 }
@@ -35,11 +35,14 @@ class DestinoCarpeta(val dir: File) : Destino {
  *   nimbo <contraseña> <archivos> guarda en el Nimbo de esta red
  *   sonar <ip:puerto> <segundos> hace sonar a otro aparato
  *   mandar <ip:puerto> <cosas>   manda archivos, o textos que empiecen con "texto:"
+ *   borra <ip:puerto> <seg> <foto> manda algo que se borra solo
+ *   chat <ip:puerto> <texto>     manda un mensaje
+ *   carpeta <ip:puerto>          empareja la carpeta de ZAS_CARPETA
  */
 object Compa {
     @JvmStatic fun main(a: Array<String>) {
         val dir = File(if (a.getOrNull(0) == "recibir") a[1] else System.getProperty("java.io.tmpdir") + "/zas-compa"); dir.mkdirs()
-        val fin = CountDownLatch(1); var bien = false
+        val fin = CountDownLatch(1); var bien = false; val compartida = System.getenv("ZAS_CARPETA")?.let { Carpeta(File(it)) }
         val llave = System.getenv("ZAS_LLAVE")?.let(::File)?.let { f -> if (f.exists()) Llave.desde(f.readText()) else Llave.nueva().also { f.writeText(it.guardar()) } } ?: Llave.nueva()
         val n = Nodo(llave, { System.getenv("ZAS_NOMBRE") ?: "Compu de prueba" }, "pc", DestinoCarpeta(dir), object : Oyente {
             override fun decidir(id: String) = true
@@ -47,6 +50,8 @@ object Compa {
             override fun conocido(p: Persona, ip: String, puerto: Int) = println("CONOCIDO ${p.nombre} $ip:$puerto")
             override fun suena(t: Timbre): Boolean { println("SUENA por ${t.con.nombre}"); return true }
             override fun callo(t: Timbre) = println("CALLO")
+            override fun recados(p: Persona, l: List<Recado>): Boolean { l.forEach { println("CHAT ${p.nombre}: ${it.texto}") }; return true }
+            override fun carpeta(p: Persona) = compartida
             override fun traspaso(t: Traspaso) {
                 println("${if (t.envia) "ENVIO" else "RECIBO"} ${t.estado} ${t.con.nombre}: ${resumen(t.items)} ${t.hecho}/${t.total} pin=${t.pin} ${t.error ?: ""} ${t.items.mapNotNull { it.v }.joinToString("|").take(300)}")
                 if (t.envia && !t.estado.vivo) { bien = t.estado == Estado.LISTO; println("${peso(t.total * 1000 / maxOf(1, t.fin - t.inicio))}/s"); fin.countDown() }
@@ -65,7 +70,11 @@ object Compa {
         if (a.getOrNull(0) == "recibir") { Thread.currentThread().join() }
         val (ip, p) = a[1].split(":")
         if (a[0] == "sonar") { val x = CountDownLatch(1); var r = ""; val para = n.sonar({ n.abrir(listOf(ip), p.toInt(), null) }) { println("TIMBRE $it"); r = it; if (it != "sonando") x.countDown() }; x.await(a[2].toLong(), java.util.concurrent.TimeUnit.SECONDS); para(); Thread.sleep(600); System.exit(if (r in setOf("sonando", "listo")) 0 else 1) }
-        val f = a.drop(2).map { if (it.startsWith("texto:")) FuenteTexto(Item(it.drop(6).take(60), 0, "text/plain", 0, if (it.drop(6).startsWith("http")) "enlace" else "texto", it.drop(6))) else FuenteArchivo(File(it), when (it.substringAfterLast('.')) { "png", "jpg" -> "foto"; "mp4" -> "video"; else -> "archivo" }, mime = when (it.substringAfterLast('.')) { "png" -> "image/png"; "jpg" -> "image/jpeg"; else -> "application/octet-stream" }) }
-        n.enviar(Persona("", "", ""), f, null, n.directo(listOf(ip), p.toInt(), null)); fin.await(); Thread.sleep(200); System.exit(if (bien) 0 else 1)
+        if (a[0] == "chat") { println("CHAT ${n.platicar(n.abrir(listOf(ip), p.toInt(), null), listOf(Recado(codigo(6), a[2], System.currentTimeMillis())))}"); System.exit(0) }
+        if (a[0] == "carpeta") { println("CARPETA ${n.emparejar(n.abrir(listOf(ip), p.toInt(), null), compartida!!)} ${compartida.lista().map { it.n }}"); System.exit(0) }
+        val borra = if (a[0] == "borra") a[2].toInt() else 0
+        val f = a.drop(if (borra > 0) 3 else 2).map { if (it.startsWith("texto:")) FuenteTexto(Item(it.drop(6).take(60), 0, "text/plain", 0, if (it.drop(6).startsWith("http")) "enlace" else "texto", it.drop(6))) else FuenteArchivo(File(it), when (it.substringAfterLast('.')) { "png", "jpg" -> "foto"; "mp4" -> "video"; else -> "archivo" }, mime = when (it.substringAfterLast('.')) { "png" -> "image/png"; "jpg" -> "image/jpeg"; else -> "application/octet-stream" }) }
+        n.vista = { x, _ -> (x as? FuenteArchivo)?.f?.takeIf { it.length() < 900_000 }?.readBytes() }
+        n.enviar(Persona("", "", ""), f, null, Modo(borra), n.directo(listOf(ip), p.toInt(), null)); fin.await(); Thread.sleep(200); System.exit(if (bien) 0 else 1)
     }
 }

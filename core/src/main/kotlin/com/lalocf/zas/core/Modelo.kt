@@ -38,6 +38,9 @@ interface Destino {
     /** Devuelve dónde quedó (una dirección que la app sabe abrir). */
     fun terminar(de: String, item: Item): String
     fun libre(): Long
+    /** En un cambio de teléfono: dónde quedó algo que ya había pasado otro día, o null. */
+    fun yaTengo(de: String, item: Item): String? = null
+    fun anotar(de: String, item: Item, lugar: String) {}
 }
 
 enum class Estado { CONECTANDO, ESPERANDO, PASANDO, LISTO, RECHAZADO, CANCELADO, ERROR;
@@ -45,7 +48,12 @@ enum class Estado { CONECTANDO, ESPERANDO, PASANDO, LISTO, RECHAZADO, CANCELADO,
 
 data class Persona(val id: String, val nombre: String, val tipo: String)
 
-class Traspaso(val x: String, val envia: Boolean, @Volatile var con: Persona, val items: List<Item>, val mini: String? = null) {
+/** Lo especial de un envío. [borra]: segundos que se puede ver antes de borrarse solo. [chat]: va en la plática. [mudanza]: a qué cambio de teléfono pertenece. */
+class Modo(val borra: Int = 0, val chat: Boolean = false, val mudanza: String? = null)
+/** Un mensaje de la plática. */
+class Recado(val x: String, val texto: String, val cuando: Long)
+
+class Traspaso(val x: String, val envia: Boolean, @Volatile var con: Persona, val items: List<Item>, val mini: String? = null, val modo: Modo = Modo()) {
     val total = items.sumOf { it.s }
     @Volatile var hecho = 0L
     @Volatile var actual = 0
@@ -66,6 +74,11 @@ class Traspaso(val x: String, val envia: Boolean, @Volatile var con: Persona, va
     @Volatile var pausaOtro = false; internal set
     val pausado get() = estado == Estado.PASANDO && (pausaMia || pausaOtro)
     @Volatile var encargo = false; internal set
+    /** Lo que quien recibe no quiso, y cuánto pesa. */
+    @Volatile var omitidos: Set<Int> = emptySet(); internal set
+    @Volatile var fuera = 0L; internal set
+    /** Se guarda aparte, con huella. */
+    @Volatile var aparte = false; internal set
     /** Por dónde va: "wifi", "directa" o "bluetooth". */
     @Volatile var via = ""; internal set
     /** Se cortó y se está volviendo a conectar solo. */
@@ -76,7 +89,7 @@ class Traspaso(val x: String, val envia: Boolean, @Volatile var con: Persona, va
     internal val uso = java.util.concurrent.Semaphore(1)
     val sabePausar get() = estado == Estado.PASANDO && (encargo || (canal?.version ?: 0) >= 2)
     private var marcaT = 0L; private var marcaN = 0L
-    val fraccion get() = if (estado == Estado.LISTO) 1f else if (total == 0L) 0f else (hecho.toDouble() / total).toFloat().coerceIn(0f, 1f)
+    val fraccion get() = if (estado == Estado.LISTO) 1f else if (total - fuera <= 0L) 0f else ((hecho - fuera).toDouble() / (total - fuera)).toFloat().coerceIn(0f, 1f)
     val faltan get() = if (velocidad > 0) (total - hecho) / velocidad else -1
 
     internal fun medir() {

@@ -83,7 +83,7 @@ class Alto(val porElOtro: Boolean) : IOException("cancelado")
  * puede acomodar las suyas para que el código de 4 números salga igual en los dos lados.
  */
 class Canal private constructor(
-    val socket: Socket, entrada: InputStream, private val salida: OutputStream,
+    val socket: Socket, private val entrada: InputStream, private val salida: OutputStream,
     kEnv: ByteArray, kRec: ByteArray, val llaveOtro: ByteArray, val pin: String,
 ) {
     val idOtro = Llave.idDe(llaveOtro)
@@ -127,6 +127,12 @@ class Canal private constructor(
         return n - 1
     }
     val tipo get() = claro[0].toInt().toChar()
+
+    /** ¿Ya llegó algo? Espera hasta [ms] sin consumirlo. Si el otro colgó, avisa con un error: preguntarle al socket cuánto hay no lo dice. */
+    fun hay(ms: Int): Boolean {
+        val v = socket.soTimeout; socket.soTimeout = ms
+        try { entrada.mark(1); if (entrada.read() < 0) throw java.io.EOFException(); entrada.reset(); return true } catch (_: java.net.SocketTimeoutException) { return false } finally { try { socket.soTimeout = v } catch (_: IOException) {} }
+    }
 
     fun leerJson(): Map<String, Any?> {
         val n = leer(); if (tipo != 'J') throw IOException("se esperaba un mensaje")

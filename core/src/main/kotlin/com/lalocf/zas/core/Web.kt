@@ -19,16 +19,18 @@ class Web(private val nodo: Nodo) {
     class Aporte(val f: Fuente, val de: String)
     class Album(val nombre: String) { val cosas = java.util.concurrent.CopyOnWriteArrayList<Aporte>() }
     @Volatile var album: Album? = null
+    /** La propia app, para dársela a alguien que no la tiene. */
+    @Volatile var app: Fuente? = null
     /** Cómo volver a abrir algo que ya se guardó, y cómo sacarle una miniatura. Lo sabe cada sistema. */
     var reabrir: (Item, String) -> Fuente? = { _, _ -> null }
     var mini: (Fuente) -> ByteArray? = { null }
     private fun todo(): List<Aporte> = ofrece.map { Aporte(it, nodo.nombrePropio()) } + (album?.cosas ?: emptyList())
 
     fun abrir(): String { clave = codigo(5); visitas = 0; return clave!! }
-    fun cerrar() { clave = null; ofrece = emptyList(); album = null }
+    fun cerrar() { clave = null; ofrece = emptyList(); album = null; app = null }
 
     /** El mismo QR sirve para la cámara normal (abre la página) y para la app (se reconocen). */
-    fun enlace(ip: String) = "http://$ip:${nodo.puerto}/${clave ?: ""}#" + if (album != null) "album" else nodo.yo.id
+    fun enlace(ip: String) = "http://$ip:${nodo.puerto}/${clave ?: ""}#" + if (app != null) "app" else if (album != null) "album" else nodo.yo.id
 
     private class Pet(val metodo: String, val ruta: String, val query: Map<String, String>, val cab: Map<String, String>, val cuerpo: InputStream)
 
@@ -47,10 +49,10 @@ class Web(private val nodo: Nodo) {
         }
         val lista = todo()
         when (partes.getOrNull(1) ?: "") {
-            "" -> { visitas++; texto("200 OK", pagina, "text/html; charset=utf-8", "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:") }
+            "" -> if (app != null && !pide.ruta.endsWith("/")) { texto("302 Found", "", "text/plain", "Location: /$k/") } else if (app != null) { visitas++; texto("200 OK", paginaApp.replace("{peso}", peso(app!!.item.s)).replace("{de}", nodo.nombrePropio().replace(Regex("[&<>\"']"), "")), "text/html; charset=utf-8", "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'") } else { visitas++; texto("200 OK", pagina, "text/html; charset=utf-8", "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:") }
             "lista" -> texto("200 OK", Json.texto(mapOf("de" to nodo.nombrePropio(), "album" to album?.nombre, "zip" to (Zip.peso(lista.map { it.f }.filter { !it.item.enOferta }) > 0), "items" to lista.map { it.f.item.mapa() + ("a" to it.de) })), "application/json; charset=utf-8")
-            "f" -> {
-                val f = partes.getOrNull(2)?.toIntOrNull()?.let { lista.getOrNull(it) }?.f
+            "f", "Zas.apk" -> {
+                val f = if (partes[1] == "Zas.apk") app else partes.getOrNull(2)?.toIntOrNull()?.let { lista.getOrNull(it) }?.f
                 if (f == null || f.item.enOferta) { texto("404 Not Found", "No está"); return }
                 val total = f.item.s; var a = 0L; var z = total - 1; var parcial = false
                 Regex("bytes=(\\d*)-(\\d*)").matchEntire(pide.cab["range"] ?: "")?.let { m ->
@@ -123,6 +125,7 @@ class Web(private val nodo: Nodo) {
 
     companion object {
         val NAVEGADOR = Persona("web", "Navegador", "web")
+        val paginaApp: String by lazy { Web::class.java.getResourceAsStream("/zas-app.html")!!.readBytes().toString(Charsets.UTF_8) }
         val pagina: String by lazy { Web::class.java.getResourceAsStream("/zas-web.html")!!.readBytes().toString(Charsets.UTF_8) }
     }
 }

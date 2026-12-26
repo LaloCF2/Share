@@ -16,9 +16,14 @@ class Aparato(val nom: String, val dir: File, var regla: (String) -> Boolean? = 
     override fun callo(t: Timbre) { callados.add(t) }
     override fun conocido(p: Persona, ip: String, puerto: Int) { conoce.add(p.id to puerto) }
     fun recibidos() = ts.filter { !it.envia }
+    val mensajes = LinkedBlockingQueue<Recado>(); @Volatile var platica = true; @Volatile var comp: Carpeta? = null
+    override fun recados(p: Persona, l: List<Recado>): Boolean { if (platica) mensajes.addAll(l); return platica }
+    override fun carpeta(p: Persona) = comp
 }
 fun Traspaso.espera(s: Int = 20): Traspaso { val f = System.nanoTime() + s * 1_000_000_000L; while (estado.vivo && System.nanoTime() < f) Thread.sleep(20); return this }
 val nadie = Persona("", "", "")
+class DestinoMudanza(val dir: File) : Destino by DestinoCarpeta(dir) { private val ya = ConcurrentHashMap<String, String>(); override fun yaTengo(de: String, item: Item) = ya["$de|${item.n}|${item.s}"]; override fun anotar(de: String, item: Item, lugar: String) { ya["$de|${item.n}|${item.s}"] = lugar } }
+class Aparato2(nom: String, dest: Destino) : Oyente { val llegan = LinkedBlockingQueue<Entrante>(); val n = Nodo(Llave.nueva(), { nom }, "android", dest, this).also { it.encender() }; override fun decidir(id: String): Boolean? = null; override fun oferta(e: Entrante) { llegan.add(e) }; override fun traspaso(t: Traspaso) {} }
 fun main() {
     val base = File(System.getProperty("java.io.tmpdir"), "zas-p-" + System.nanoTime()); base.mkdirs()
     val a = Aparato("Ana", File(base, "a")); val b = Aparato("Beto", File(base, "b"))
@@ -158,6 +163,48 @@ fun main() {
         b.timbra = true; var para = a.n.sonar({ a.n.abrir(L, b.n.puerto, b.n.yo.id) }) { est.add(it) }; ver("suena", est.poll(5, TimeUnit.SECONDS) == "sonando" && b.timbres.poll(3, TimeUnit.SECONDS)?.sonando == true); para(); ver("lo calla el que busca", est.poll(5, TimeUnit.SECONDS) == "listo" && b.callados.poll(5, TimeUnit.SECONDS) != null)
         a.n.sonar({ a.n.abrir(L, b.n.puerto, b.n.yo.id) }) { est.add(it) }; est.poll(5, TimeUnit.SECONDS); b.timbres.poll(3, TimeUnit.SECONDS)?.callar(); ver("lo calla el que lo encontró", est.poll(5, TimeUnit.SECONDS) == "listo")
         ver("se presentan con su dirección", b.conoce.any { it.first == a.n.yo.id && it.second == a.n.puerto })
+    }
+    // Lo de la 0.4.0
+    run {
+        fun mandar(l: List<Fuente>, m: Modo = Modo()) = a.n.enviar(nadie, l, null, m, a.n.directo(L, b.n.puerto, b.n.yo.id))
+        b.regla = { null }; b.llegan.clear()
+        // Ver antes de bajar y quedarse solo con algunas
+        val fs = (1..4).map { arch("ver$it.jpg", 300_000 + it) }; a.n.vista = { f, l -> if (f.item.n == "ver3.jpg") null else "$l:${f.item.n}".toByteArray() }
+        var q = mandar(fs.map { FuenteArchivo(it, "foto") } + FuenteTexto(Item("x", 0, "", 0, "texto", "hola"))); var e = b.llegan.poll(5, TimeUnit.SECONDS)!!
+        ver("ver antes: miniatura", e.puedeVer && String(e.ver(1, 320)!!) == "320:ver2.jpg" && e.ver(2, 320) == null && e.ver(4, 320) == null)
+        ver("ver antes: pedazos", e.trozo(0, 1000, 5000)!!.contentEquals(fs[0].readBytes().copyOfRange(1000, 6000)) && e.trozo(0, 300_000, 5000)!!.size == 1 && e.trozo(0, 400_000, 10) == null)
+        val varios = (0..3).map { i -> CompletableFuture.supplyAsync { e.ver(i, 100 + i)?.let { String(it) } } }.map { it.get(10, TimeUnit.SECONDS) }; ver("ver antes: varias a la vez", varios == listOf("100:ver1.jpg", "101:ver2.jpg", null, "103:ver4.jpg"), varios)
+        e.responder(true, setOf(0, 2)); q.espera(); Thread.sleep(150); val rr = b.recibidos().last()
+        ver("se queda solo con las que quiso", q.estado == Estado.LISTO && rr.estado == Estado.LISTO && rr.lugares.keys == setOf(1, 3) && !File(b.dir, "ver1.jpg").exists() && iguales(fs[1], File(b.dir, "ver2.jpg")) && q.fuera == 600_004L && rr.fraccion == 1f, "${q.causa} ${rr.lugares} ${q.fuera}")
+        ver("después de contestar ya no se puede mirar", e.ver(1, 10) == null)
+        // Quien manda se va de golpe: la pregunta se quita sola
+        val cn = Canal.cliente(Socket("127.0.0.1", b.n.puerto).also { it.tcpNoDelay = true }, a.n.yo); cn.json("t" to "hola", "v" to 3, "n" to "Vieja", "k" to "pc", "p" to 0); cn.leerJson(); cn.json("t" to "oferta", "x" to "abc", "items" to listOf(FuenteArchivo(c).item.mapa()))
+        e = b.llegan.poll(5, TimeUnit.SECONDS)!!; ver("a una versión vieja no se le pide ver", !e.puedeVer); cn.cerrar(); val f0 = System.nanoTime(); while (e.pendiente && System.nanoTime() - f0 < 4e9) Thread.sleep(20); ver("si el otro se va, la pregunta se quita", !e.pendiente)
+        // Lo que se borra solo
+        q = mandar(listOf(FuenteArchivo(fs[0], "foto")), Modo(borra = 1)); q.espera(); ver("sin reserva no se acepta lo que se borra solo", b.llegan.poll(1, TimeUnit.SECONDS)?.also { it.responder(true) } != null && q.espera().estado == Estado.RECHAZADO, q.estado)
+        val rs = Reserva(File(base, "rsv")); b.n.reserva = rs; q = mandar(listOf(FuenteArchivo(fs[0], "foto"), FuenteTexto(Item("s", 0, "", 0, "texto", "secreto"))), Modo(borra = 1)); e = b.llegan.poll(5, TimeUnit.SECONDS)!!
+        ver("lo que se borra solo no se puede mirar antes", !e.puedeVer && e.traspaso.mini == null && e.traspaso.modo.borra == 1); e.responder(true); q.espera(); Thread.sleep(100)
+        var x = rs.lista(); ver("queda en la reserva y no a la vista", q.estado == Estado.LISTO && x.size == 2 && !File(b.dir, "ver1.jpg").exists() && x.any { iguales(fs[0], rs.archivo(it)) } && x.any { it.item.v == "secreto" }, x)
+        rs.limpiar(); ver("cerrada no corre el tiempo", rs.lista().size == 2); rs.ver(x[0]); Thread.sleep(1100); rs.limpiar(); ver("ya vista, se borra", rs.lista().size == 1 && !rs.archivo(x[0]).exists())
+        q = mandar(listOf(FuenteArchivo(fs[1], "foto"))); b.llegan.poll(5, TimeUnit.SECONDS)!!.responder(true, aparte = true); q.espera(); Thread.sleep(100); x = Reserva(File(base, "rsv")).lista(); ver("con huella: queda aparte y se recuerda", x.any { it.borra == 0 && it.de == "Ana" && iguales(fs[1], rs.archivo(it)) } && !File(b.dir, "ver2 (1).jpg").exists(), x)
+        // Plática
+        ver("mensaje", a.n.platicar(a.n.abrir(L, b.n.puerto, null), listOf(Recado("m1", "¿Qué onda? ñ", 5))) == "si" && b.mensajes.poll(2, TimeUnit.SECONDS)?.texto == "¿Qué onda? ñ"); b.platica = false
+        ver("mensaje a quien no quiere", a.n.platicar(a.n.abrir(L, b.n.puerto, null), listOf(Recado("m2", "hey", 5))) == "no" && b.mensajes.isEmpty())
+        // Cambio de teléfono: se corta, y al volver a empezar no repite nada
+        val md = DestinoMudanza(File(base, "nuevo")); val d = Aparato2("Nuevo", md)
+        val ms = (1..6).map { arch("mu$it.jpg", 50_000 + it) }; fun roto(i: Int) = object : Fuente { override val item = Item("perdida.jpg", 777, "", 0, "foto"); override fun abrir(desde: Long): java.io.InputStream = throw java.io.IOException("ya no está") }
+        fun muda(l: List<Fuente>) = a.n.enviar(nadie, l, null, Modo(mudanza = "mz"), a.n.directo(L, d.n.puerto, null))
+        q = muda(ms.take(3).map { FuenteArchivo(it, "foto") } + roto(0)); d.llegan.poll(5, TimeUnit.SECONDS)!!.responder(true); q.espera(); ver("mudanza: una que falta no la detiene", q.estado == Estado.LISTO && File(md.dir, "mu3.jpg").exists() && !File(md.dir, "perdida.jpg").exists(), q.causa)
+        q = muda(ms.map { FuenteArchivo(it, "foto") }).espera(); ver("mudanza: sigue sin preguntar ni repetir", q.estado == Estado.LISTO && d.llegan.isEmpty() && md.dir.listFiles()!!.count { it.name.startsWith("mu") } == 6, md.dir.list()?.toList())
+        // Carpeta compartida
+        val ka = Carpeta(File(base, "ka")); val kb = Carpeta(File(base, "kb")); fun junta() = a.n.emparejar(a.n.abrir(L, b.n.puerto, null), ka)
+        ver("carpeta: si no la comparte, no", junta() == "no"); b.comp = kb
+        ka.meter(FuenteArchivo(fs[0], nombre = "igual.jpg"), "Ana"); kb.meter(FuenteArchivo(fs[1], nombre = "igual.jpg"), "Beto"); kb.meter(FuenteArchivo(v), "Beto")
+        ver("carpeta: se empareja en los dos sentidos", junta() == "listo" && ka.lista().size == 3 && kb.lista().size == 3 && ka.lista().map { it.n }.sorted() == kb.lista().map { it.n }.sorted(), "${ka.lista()} ${kb.lista()}")
+        ver("carpeta: mismo nombre no se pisa", ka.lista().map { it.a }.toSet() == setOf("igual.jpg", "igual (1).jpg", "vacio.txt") && ka.lista().first { it.s == fs[1].length() }.let { iguales(fs[1], ka.archivo(it)) } && kb.lista().first { it.s == fs[0].length() }.let { iguales(fs[0], kb.archivo(it)) })
+        val ig = kb.lista().first { it.de == "Ana" }; kb.quitar(ig.id); junta(); ver("carpeta: quitar se nota en los dos", ka.lista().size == 2 && ka.lista().none { it.id == ig.id } && !File(ka.dir, "igual.jpg").exists()); junta(); ver("carpeta: lo quitado no regresa", Carpeta(File(base, "kb")).lista().size == 2 && ka.lista().size == 2)
+        // Pasarle la app a otro
+        val ak = a.n.web.abrir(); a.n.web.app = FuenteArchivo(ex, "app", "Zas.apk", "application/vnd.android.package-archive"); ver("dar la app: página y descarga", pide("/$ak").let { it.first == 200 && String(it.second).contains("Bajar Zas, 262 KB") && String(it.second).contains("Ana te pasa") } && pide("/$ak/Zas.apk").let { it.second.contentEquals(ex.readBytes()) && it.third.contentType.contains("android") } && a.n.web.enlace("1.2.3.4").endsWith("#app")); a.n.web.cerrar(); ver("dar la app: al cerrar se acaba", pide("/$ak/Zas.apk").first == 404)
     }
     println(if (mal == 0) "TODO BIEN" else "$mal FALLAS"); base.deleteRecursively(); System.exit(if (mal == 0) 0 else 1)
 }

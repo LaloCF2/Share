@@ -15,10 +15,26 @@ import javax.net.SocketFactory
 import kotlin.concurrent.thread
 
 /** Una oferta que espera respuesta de la persona. */
-class Entrante(val traspaso: Traspaso) {
+class Entrante(val traspaso: Traspaso, private val canal: Canal? = null) {
     internal val respuesta = CompletableFuture<Boolean>()
-    fun responder(si: Boolean) { respuesta.complete(si) }
+    @Volatile internal var hasta = System.currentTimeMillis() + PACIENCIA
+    @Volatile internal var omitidos: Set<Int> = emptySet(); @Volatile internal var aparte = false
+    internal val cola = java.util.concurrent.ConcurrentLinkedQueue<CompletableFuture<ByteArray>>()
+    /** [omitir]: los que no se quieren. [aparte]: que quede en la bandeja con huella. */
+    fun responder(si: Boolean, omitir: Set<Int> = emptySet(), aparte: Boolean = false) = synchronized(this) { if (pendiente) { omitidos = omitir; this.aparte = aparte; respuesta.complete(si) } }
     val pendiente get() = !respuesta.isDone
+    /** Se puede mirar antes de aceptar. Las que se borran solas no: se verían sin gastar su tiempo. */
+    val puedeVer get() = (canal?.version ?: 0) >= 4 && traspaso.modo.borra == 0 && traspaso.items.any { it.c == "foto" || it.c == "video" }
+
+    private fun pedir(vararg p: Pair<String, Any?>): ByteArray? {
+        val f = CompletableFuture<ByteArray>()
+        try { synchronized(this) { if (!pendiente || !puedeVer) return null; hasta = System.currentTimeMillis() + PACIENCIA; cola.add(f); canal!!.json(*p) }; return f.get(40, TimeUnit.SECONDS).takeIf { it.isNotEmpty() } } catch (_: Exception) { return null }
+    }
+    /** Una foto (o un cuadro del video) de a lo más [lado] puntos. Espera la respuesta: no se llama desde la pantalla. */
+    fun ver(i: Int, lado: Int) = pedir("t" to "mini", "i" to i, "l" to lado)
+    /** Un pedazo del archivo, para ir viendo un video sin bajarlo. */
+    fun trozo(i: Int, desde: Long, n: Int) = pedir("t" to "trozo", "i" to i, "a" to desde, "n" to n)
+    private companion object { const val PACIENCIA = 170_000L }
 }
 
 /** Un aparato de confianza nos está buscando: hay que sonar hasta que alguien lo calle. */
@@ -39,6 +55,10 @@ interface Oyente {
     /** Devuelve true si se va a sonar. */
     fun suena(t: Timbre): Boolean = false
     fun callo(t: Timbre) {}
+    /** Llegaron mensajes. Devuelve false si no se le recibe nada a esa persona. */
+    fun recados(p: Persona, l: List<Recado>): Boolean = false
+    /** La carpeta que se comparte con ese aparato, o null si no se comparte ninguna. */
+    fun carpeta(p: Persona): Carpeta? = null
 }
 
 /** El motor: recibe y manda. No sabe nada de Android ni de pantallas. */
@@ -51,6 +71,11 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
     private val puentes = ConcurrentHashMap<String, CompletableFuture<Canal>>()
     /** Dice si una dirección propia es la de la red directa, para saber por dónde va cada envío. */
     var esDirecta: (String) -> Boolean = { false }
+    /** Cómo sacarle una vista en JPEG a algo que se manda. Lo sabe cada sistema. */
+    var vista: (Fuente, Int) -> ByteArray? = { _, _ -> null }
+    /** Donde queda lo que va con huella y lo que se borra solo. */
+    var reserva: Reserva? = null
+    private val mudanzas = ConcurrentHashMap.newKeySet<String>()
 
     fun encender() {
         if (servidor != null) return
@@ -81,7 +106,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
     }
 
     private fun saludar(c: Canal, tok: String?): Map<String, Any?> {
-        c.json("t" to "hola", "v" to 3, "n" to nombre(), "k" to tipo, "tok" to tok, "p" to puerto)
+        c.json("t" to "hola", "v" to 4, "n" to nombre(), "k" to tipo, "tok" to tok, "p" to puerto)
         val h = c.leerJson(); if (h.s("t") != "hola") throw IOException("no saludó"); c.version = h.n("v").toInt(); return h
     }
     private fun persona(c: Canal, h: Map<String, Any?>) = Persona(c.idOtro, (h.s("n") ?: "").filter { it >= ' ' }.trim().take(40).ifEmpty { "Sin nombre" }, h.s("k") ?: "otro")
@@ -169,11 +194,47 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
         oyente.callo(t); try { c.json("t" to "calla") } catch (_: IOException) {}; Thread.sleep(150); c.cerrar()
     }
 
+    // ------------------------------------------------------------ platicar y carpeta
+
+    /** Entrega mensajes. Devuelve si, no (no recibe de nosotros) o viejo. */
+    fun platicar(c: Canal, l: List<Recado>): String = try {
+        if (c.version < 4) "viejo" else { c.socket.soTimeout = 20_000; c.json("t" to "chat", "l" to l.map { mapOf("x" to it.x, "v" to it.texto, "d" to it.cuando) }); if (c.leerJson().s("t") == "si") "si" else "no" }
+    } finally { c.cerrar() }
+    private fun oir(c: Canal, p: Persona, o: Map<String, Any?>) {
+        val l = o.objetos("l").take(200).mapNotNull { m -> val x = m.s("x")?.take(40); val v = m.s("v")?.take(20_000); if (x.isNullOrEmpty() || v.isNullOrBlank()) null else Recado(x, v, m.n("d")) }
+        c.json("t" to if (l.isNotEmpty() && oyente.recados(p, l)) "si" else "no"); Thread.sleep(100); c.cerrar()
+    }
+
+    /** Empareja la carpeta con otro aparato: cada quien baja lo que le falta. Devuelve listo, no (el otro no la comparte con nosotros) o viejo. */
+    fun emparejar(c: Canal, k: Carpeta): String = try {
+        if (c.version < 4) "viejo" else {
+            c.socket.soTimeout = 30_000; c.json("t" to "carpeta", "l" to k.mapa()); val r = c.leerJson()
+            if (r.s("t") != "si") "no" else { traer(c, k, k.mezclar(r.objetos("l"))); darles(c, k); "listo" }
+        }
+    } finally { c.cerrar() }
+    private fun compartirla(c: Canal, p: Persona, o: Map<String, Any?>) {
+        val k = oyente.carpeta(p); if (k == null) { c.json("t" to "no"); Thread.sleep(100); c.cerrar(); return }
+        c.socket.soTimeout = 30_000; val faltan = k.mezclar(o.objetos("l")); c.json("t" to "si", "l" to k.mapa()); darles(c, k); traer(c, k, faltan); c.cerrar()
+    }
+    private fun traer(c: Canal, k: Carpeta, l: List<Carpeta.Cosa>) {
+        for (x in l) { if (x.s > destino.libre() - 200_000_000L) continue; k.recibir(x) { desde, sal ->
+            c.json("t" to "trae", "id" to x.id, "a" to desde); var p = desde
+            while (p < x.s) { val n = c.leer(); if (c.tipo != 'D') return@recibir false; if (p + n > x.s) throw IOException("datos de más"); sal.write(c.claro, 1, n); p += n }
+            true } }
+        c.json("t" to "ya")
+    }
+    private fun darles(c: Canal, k: Carpeta) {
+        while (true) { val m = c.leerJson(); if (m.s("t") == "ya") return; if (m.s("t") != "trae") throw IOException("no se entiende")
+            val x = k.buscar(m.s("id") ?: ""); val f = x?.let { k.archivo(it) }; var p = m.n("a"); if (x == null || f == null || f.length() != x.s || p !in 0 until x.s) { c.json("t" to "falta"); continue }
+            f.inputStream().use { e -> e.channel.position(p); val b = ByteArray(c.bloque + 1); while (p < x.s) { val n = e.read(b, 1, minOf(c.bloque.toLong(), x.s - p).toInt()); if (n <= 0) throw IOException("cambió"); c.mandar('D', b, n); p += n } } }
+    }
+
     // ------------------------------------------------------------ mandar
 
     /** Crea el envío; [llamar] abre la conexión (directa o por puente) y se vuelve a usar si se corta. */
-    fun enviar(a: Persona, fuentes: List<Fuente>, mini: String?, llamar: (Traspaso) -> Canal): Traspaso {
-        val t = Traspaso(codigo(8), true, a, fuentes.map { it.item }, mini); oyente.traspaso(t)
+    fun enviar(a: Persona, fuentes: List<Fuente>, mini: String?, llamar: (Traspaso) -> Canal) = enviar(a, fuentes, mini, Modo(), llamar)
+    fun enviar(a: Persona, fuentes: List<Fuente>, mini: String?, modo: Modo, llamar: (Traspaso) -> Canal): Traspaso {
+        val t = Traspaso(codigo(8), true, a, fuentes.map { it.item }, mini.takeIf { modo.borra == 0 }, modo); oyente.traspaso(t)
         hilos.execute {
             var intentos = 0; var llevaba = 0L
             while (true) try {
@@ -208,12 +269,15 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
 
     private fun mandar(c: Canal, t: Traspaso, fuentes: List<Fuente>) {
         t.pin = c.pin; if (t.estado == Estado.CONECTANDO) t.estado = Estado.ESPERANDO; oyente.traspaso(t)
-        c.json("t" to "oferta", "x" to t.x, "items" to t.items.map { it.mapa() }, "mini" to t.mini)
+        val md = t.modo; if (md.borra > 0 && c.version < 4) throw Avisado("${t.con.nombre} tiene una versión vieja de Zas y no se borraría. Que la actualice primero")
+        c.json("t" to "oferta", "x" to t.x, "items" to t.items.map { it.mapa() }, "mini" to t.mini, "borra" to md.borra.takeIf { it > 0 }, "ch" to md.chat.takeIf { it }, "mu" to md.mudanza)
         c.socket.soTimeout = 180_000
-        val r = c.leerJson()
+        // Antes de contestar, el otro puede querer ver lo que se le ofrece
+        var r = c.leerJson(); while (r.s("t") == "mini" || r.s("t") == "trozo") { ensenar(c, t, fuentes, r); r = c.leerJson() }
         if (r.s("t") == "no") throw Rechazo(r.s("por") ?: "rechazo")
         if (r.s("t") != "si") throw IOException("respuesta rara")
         val desde = (r["desde"] as? List<*>)?.map { (it as? Number)?.toLong() ?: 0L } ?: emptyList()
+        t.omitidos = (r["no"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt()?.takeIf { i -> i in t.items.indices } }?.toSet() ?: emptySet(); t.fuera = t.omitidos.sumOf { t.items[it].s }
         t.estado = Estado.PASANDO; if (t.inicio == 0L) t.inicio = System.currentTimeMillis()
         t.hecho = t.items.indices.sumOf { i -> (desde.getOrNull(i) ?: 0L).coerceIn(0, t.items[i].s) }; oyente.traspaso(t)
 
@@ -228,8 +292,11 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
             for ((i, f) in fuentes.withIndex()) {
                 val it = f.item; if (it.enOferta) continue
                 var p = (desde.getOrNull(i) ?: 0L).coerceIn(0, it.s); if (p == it.s && it.s > 0) continue
-                t.actual = i; c.json("t" to "item", "i" to i, "desde" to p)
-                val e = try { f.abrir(p) } catch (e: Exception) { c.json("t" to "alto"); throw FuenteRota("No se pudo leer ${it.n.substringAfterLast('/')}") }
+                t.actual = i
+                // En un cambio de teléfono, una foto que ya no está no detiene a las demás
+                val antes = if (md.mudanza != null && c.version >= 4) try { f.abrir(p) } catch (_: Exception) { c.json("t" to "item", "i" to i, "desde" to p, "falta" to true); t.hecho += it.s - p; enviados += it.s - p; continue } else null
+                c.json("t" to "item", "i" to i, "desde" to p)
+                val e = antes ?: try { f.abrir(p) } catch (e: Exception) { c.json("t" to "alto"); throw FuenteRota("No se pudo leer ${it.n.substringAfterLast('/')}") }
                 e.use { en ->
                     while (p < it.s) {
                         esperarPausa(c, t); var n = 0; val quiero = minOf(c.bloque.toLong(), it.s - p).toInt()
@@ -252,6 +319,14 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
             throw (real as? IOException) ?: IOException(e.message)
         }
         listo(c, t)
+    }
+
+    /** Contesta siempre con un solo registro de datos; vacío si no se pudo. */
+    private fun ensenar(c: Canal, t: Traspaso, l: List<Fuente>, m: Map<String, Any?>) {
+        val f = l.getOrNull(m.n("i").toInt())?.takeIf { !it.item.enOferta && t.modo.borra == 0 }
+        val b: ByteArray = try { if (f == null) null else if (m.s("t") == "mini") vista(f, m.n("l").toInt().coerceIn(64, 2000))?.takeIf { it.size < 3_000_000 } else {
+            val a = m.n("a"); val n = minOf(m.n("n"), c.bloque.toLong(), f.item.s - a).toInt(); if (a < 0 || n <= 0) null else f.abrir(a).use { e -> val x = ByteArray(n); java.io.DataInputStream(e).readFully(x); x } } } catch (_: Exception) { null } ?: ByteArray(0)
+        val x = ByteArray(b.size + 1); b.copyInto(x, 1); c.mandar('D', x, b.size)
     }
 
     private fun pausas(t: Traspaso, m: String?): Boolean = when (m) {
@@ -326,43 +401,51 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
         fun soltar() { if (mio) { mio = false; t?.uso?.release() } }
         try {
             c.socket.soTimeout = 60_000
-            val o = c.leerJson(); if (o.s("t") == "suena") { timbrar(c, persona(c, h)); return }; if (o.s("t") != "oferta") throw IOException("no ofreció nada")
+            val o = c.leerJson(); when (o.s("t")) { "suena" -> { timbrar(c, persona(c, h)); return }; "chat" -> { oir(c, persona(c, h), o); return }; "carpeta" -> { compartirla(c, persona(c, h), o); return } }
+            if (o.s("t") != "oferta") throw IOException("no ofreció nada")
             val items = o.objetos("items").map { Item.de(it) }
             if (items.isEmpty() || items.size > 20_000) throw IOException("oferta inválida")
             val quien = persona(c, h); val clave = quien.id + (o.s("x") ?: "")
             val previo = aceptadas[clave]?.takeIf { it.items == items && !it.cancelado }
-            val tr = previo ?: Traspaso(o.s("x") ?: codigo(8), false, quien, items, o.s("mini")?.takeIf { it.length < 60_000 })
+            val tr = previo ?: Traspaso(o.s("x") ?: codigo(8), false, quien, items, o.s("mini")?.takeIf { it.length < 60_000 }, Modo(o.n("borra").coerceIn(0, 604_800).toInt(), o["ch"] == true, o.s("mu")?.take(40)))
             t = tr; val antes = tr.canal; tr.canal = c; tr.pin = c.pin; tr.via = c.via
             // Si volvió por otro camino, el anterior tiene que soltar el archivo antes de seguir
             if (antes != null && antes !== c) antes.cerrar(); if (!tr.uso.tryAcquire(10, TimeUnit.SECONDS)) throw IOException("ocupado"); mio = true; tr.cortado = false
             val conPase = (pase ?: pases.remove(quien.id)) == tr.total
-            val sola = if (previo != null || conPase) true else oyente.decidir(quien.id)
+            val mu = tr.modo.mudanza?.let { quien.id + it }
+            val sola = if (previo != null || conPase || mu != null && mu in mudanzas) true else oyente.decidir(quien.id)
             if (sola == false) { c.json("t" to "no", "por" to "rechazo"); c.cerrar(); return }
             if (sola == null) {
-                tr.estado = Estado.ESPERANDO; val e = Entrante(tr); ent = e; oyente.oferta(e)
+                tr.estado = Estado.ESPERANDO; val e = Entrante(tr, c); ent = e; oyente.oferta(e)
                 // Si el que manda se arrepiente mientras preguntamos, la pregunta se quita sola
-                c.socket.soTimeout = 0
-                val vigia = hilos.submit { try { c.socket.getInputStream().let { while (e.pendiente) { if (c.socket.isClosed) break; if (it.available() > 0) { c.leerJson(); break }; Thread.sleep(250) } } } catch (x: Alto) { e.respuesta.completeExceptionally(x) } catch (_: Exception) { if (e.pendiente) e.respuesta.complete(false) } }
-                val si = try { e.respuesta.get(170, TimeUnit.SECONDS) } catch (x: java.util.concurrent.ExecutionException) { throw x.cause!! } catch (x: java.util.concurrent.TimeoutException) { e.respuesta.complete(false); false }
+                // y mientras tanto por aquí llegan las fotos que se piden para verlas antes
+                c.socket.soTimeout = 45_000
+                val vigia = hilos.submit { try { while (e.pendiente || e.cola.isNotEmpty()) if (c.hay(250)) { val n = c.leer(); if (c.tipo == 'D') e.cola.poll()?.complete(c.claro.copyOfRange(1, n + 1)) else if (Json.objeto(String(c.claro, 1, n)).s("t") == "alto") throw Alto(true) } } catch (x: Alto) { e.respuesta.completeExceptionally(x) } catch (_: Exception) { e.responder(false) } finally { while (true) (e.cola.poll() ?: break).complete(ByteArray(0)) } }
+                val si = try { var r: Boolean? = null; while (r == null) r = try { e.respuesta.get(1, TimeUnit.SECONDS) } catch (_: java.util.concurrent.TimeoutException) { if (System.currentTimeMillis() > e.hasta) e.responder(false); null }; r } catch (x: java.util.concurrent.ExecutionException) { throw x.cause!! }
                 ent = null; oyente.ofertaTerminada(e) // la pregunta se quita al contestar, no al terminar de pasar
-                vigia.get(2, TimeUnit.SECONDS)
+                vigia.get(45, TimeUnit.SECONDS); tr.aparte = e.aparte; tr.omitidos = e.omitidos.filter { it in items.indices && !items[it].enOferta }.toSet(); tr.fuera = tr.omitidos.sumOf { items[it].s }
                 if (!si) { c.json("t" to "no", "por" to "rechazo"); Thread.sleep(100); c.cerrar(); return }
             }
-            if (tr.total > destino.libre() - 50_000_000L && tr.total > 0) { c.json("t" to "no", "por" to "espacio"); throw IOException("espacio") }
+            if (mu != null) mudanzas.add(mu)
+            val rsv = reserva?.takeIf { tr.aparte || tr.modo.borra > 0 }; if (rsv == null && tr.modo.borra > 0) { c.json("t" to "no", "por" to "rechazo"); throw IOException("sin reserva") }
+            val des: Destino = rsv ?: destino; fun guardar(x: Item) = if (rsv != null) rsv.guardar(quien.id, quien.nombre, x, tr.modo.borra) else des.terminar(quien.id, x).also { l -> if (mu != null) des.anotar(quien.id, x, l) }
+            if (mu != null) items.forEachIndexed { i, x -> if (!x.enOferta && !tr.lugares.containsKey(i)) des.yaTengo(quien.id, x)?.let { tr.lugares[i] = it } }
+            if (tr.total - tr.fuera > destino.libre() - 50_000_000L && tr.total > tr.fuera) { c.json("t" to "no", "por" to "espacio"); throw IOException("espacio") }
             aceptadas[clave] = tr; if (aceptadas.size > 60) aceptadas.keys.take(20).forEach { if (aceptadas[it]?.estado?.vivo != true) aceptadas.remove(it) }
-            val desde = items.mapIndexed { i, x -> if (x.enOferta) 0L else if (tr.lugares.containsKey(i)) x.s else destino.avance(quien.id, x).coerceIn(0, x.s) }
+            val desde = items.mapIndexed { i, x -> if (x.enOferta) 0L else if (tr.lugares.containsKey(i) || i in tr.omitidos) x.s else des.avance(quien.id, x).coerceIn(0, x.s) }
             tr.estado = Estado.PASANDO; if (tr.inicio == 0L) tr.inicio = System.currentTimeMillis()
             tr.error = null; tr.hecho = desde.sum(); oyente.traspaso(tr)
-            c.json("t" to "si", "desde" to desde); c.socket.soTimeout = if (c.socket is Tubo) 18_000 else 45_000; tr.pausaOtro = false; if (tr.pausaMia && c.version >= 2) c.json("t" to "pausa")
+            c.json("t" to "si", "desde" to desde, "no" to tr.omitidos.sorted().takeIf { it.isNotEmpty() }); c.socket.soTimeout = if (c.socket is Tubo) 18_000 else 45_000; tr.pausaOtro = false; if (tr.pausaMia && c.version >= 2) c.json("t" to "pausa")
             fun mensaje(): Map<String, Any?> { while (true) { val m = c.leerJson(); if (!pausas(tr, m.s("t"))) return m } }
 
             for ((i, it) in items.withIndex()) {
-                if (it.enOferta) continue
-                if (desde[i] == it.s && it.s > 0) { if (!tr.lugares.containsKey(i)) tr.lugares[i] = destino.terminar(quien.id, it); continue }
+                if (it.enOferta) { if (rsv != null && !tr.lugares.containsKey(i)) tr.lugares[i] = rsv.guardar(quien.id, quien.nombre, it, tr.modo.borra); continue }
+                if (desde[i] == it.s && it.s > 0) { if (!tr.lugares.containsKey(i) && i !in tr.omitidos) tr.lugares[i] = guardar(it); continue }
                 val acusa = c.socket is Tubo && c.version >= 3; var dicho = tr.hecho
                 val m = mensaje(); if (m.s("t") != "item" || m.n("i") != i.toLong() || m.n("desde") != desde[i]) throw IOException("orden inesperado")
+                if (m["falta"] == true) { tr.hecho += it.s - desde[i]; continue }
                 tr.actual = i; var p = desde[i]
-                destino.abrir(quien.id, it, p).use { sal ->
+                des.abrir(quien.id, it, p).use { sal ->
                     while (p < it.s) {
                         val n = c.leer()
                         if (c.tipo != 'D') { val m = try { Json.objeto(String(c.claro, 1, n)).s("t") } catch (_: IllegalArgumentException) { null }; if (m == "alto") throw Alto(true); if (pausas(tr, m)) continue; throw IOException("se esperaban datos") }
@@ -373,7 +456,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
                     }
                 }
                 if (mensaje().s("t") != "fin") throw IOException("faltó el final")
-                tr.lugares[i] = destino.terminar(quien.id, it)
+                if (i !in tr.omitidos && !tr.lugares.containsKey(i)) tr.lugares[i] = guardar(it)
             }
             c.json("t" to "listo"); tr.hecho = tr.total; tr.estado = Estado.LISTO; tr.fin = System.currentTimeMillis(); oyente.traspaso(tr)
             // El que manda cierra; si no, cerramos nosotros
@@ -388,7 +471,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
                 if (tr.canal !== c || tr.estado != Estado.PASANDO) return; tr.cortado = false
             }
             if (tr != null && tr.estado != Estado.LISTO && tr.canal === c) {
-                if (tr.inicio == 0L) { tr.estado = Estado.CANCELADO; tr.error = "${tr.con.nombre} lo canceló"; if (e.message == "espacio") { tr.estado = Estado.ERROR; tr.error = "No hay espacio: hacen falta ${peso(tr.total)}"; oyente.traspaso(tr) } }
+                if (tr.inicio == 0L) { tr.estado = Estado.CANCELADO; tr.error = "${tr.con.nombre} lo canceló"; if (e.message == "espacio") { tr.estado = Estado.ERROR; tr.error = "No hay espacio: hacen falta ${peso(tr.total - tr.fuera)}"; oyente.traspaso(tr) } }
                 else if (e.message?.contains("ENOSPC") == true) { terminar(tr, IOException()); tr.error = "Se acabó el espacio"; oyente.traspaso(tr) }
                 else terminar(tr, e as? IOException ?: IOException(e.message))
             }

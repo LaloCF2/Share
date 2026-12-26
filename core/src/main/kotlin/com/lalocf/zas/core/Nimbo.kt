@@ -35,12 +35,12 @@ class Nimbo(val ip: String, val puerto: Int, val id: String, val nombre: String,
     }
     fun con(ip: String, puerto: Int) = Nimbo(ip, puerto, id, nombre, huella, ficha)
 
-    /** Sube a la carpeta Zas de "Mi nube", en pedazos de 8 MB; si se corta, sigue donde iba. */
-    fun subir(l: List<Fuente>, t: Traspaso) {
+    /** Sube a una carpeta de "Mi nube", en pedazos de 8 MB; si se corta, sigue donde iba. */
+    fun subir(l: List<Fuente>, t: Traspaso, raiz: String = "Zas") {
         var antes = 0L
         fun e(s: String) = URLEncoder.encode(s, "UTF-8")
         for (f in l) {
-            val i = f.item; val carpeta = ("Zas/" + i.n.substringBeforeLast('/', "")).trimEnd('/'); val n = i.n.substringAfterLast('/')
+            val i = f.item; val carpeta = ("$raiz/" + i.n.substringBeforeLast('/', "")).trimEnd('/'); val n = i.n.substringAfterLast('/')
             val k = hex(sha("$carpeta|$n|${i.s}|${i.d}|${t.x}".toByteArray())).take(32); var off = 0L; var mal = 0
             while (true) try {
                 if (t.cancelado) throw Alto(false); while (t.pausaMia && !t.cancelado) Thread.sleep(200)
