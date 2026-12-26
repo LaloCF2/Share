@@ -73,6 +73,8 @@ object Zas {
     val enlaces = mutableStateListOf<Enlace>()
     var enlaceListo by mutableStateOf<Enlace?>(null)
     var nimbo by mutableStateOf<Nimbo?>(null)
+    /** 0 Compartir, 1 Chat, 2 Historial, 3 Ajustes. */
+    var pagina by mutableIntStateOf(0)
     var dentro by mutableStateOf<Dentro?>(null)
     /** Segundos que se va a poder ver lo que se mande; 0 si se queda. */
     var borra by mutableIntStateOf(0)
@@ -463,6 +465,7 @@ object Zas {
                 val callado = t.con.id == "respaldo" || t.modo.mudanza != null && t.items[0].c != "contacto"; if (t.estado == Estado.LISTO && !t.envia && t.modo.chat) Platicas.llego(t)
                 if (t.con.id.length == 16 && t.estado == Estado.LISTO) { conocidos[t.con.id] = t.con.nombre to t.con.tipo; Guardadito.guardar(ctx); Atajos.publicar(ctx) }
                 if (t.estado == Estado.LISTO && !t.envia && !callado) { if (alFrente && !t.modo.chat) { Sonidos.llego(); Vuelos.llegar(t.con.id.take(12), t) }; revisarMods(t); nodo.web.album?.let { aportes = it.cosas.size } }
+                if (t.estado == Estado.LISTO && !t.envia && t.modo.borra > 0 && (pagina != 0 || dentro != null)) aviso = "Te espera en Compartir. Ábrelo cuando estés listo"
                 if (t.estado == Estado.LISTO && !t.envia && !callado && !t.modo.chat) { Avisos.llego(ctx, t); if (t.modo.borra == 0 && !t.aparte && t.items.size == 1 && t.items[0].c in setOf("texto", "enlace") && ajustes.copiar) Acciones.copiar(ctx, t.items[0].v ?: "") }
             }
         } }

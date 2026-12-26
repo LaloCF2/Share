@@ -7,14 +7,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.setValue
 import com.lalocf.zas.core.*
 import com.lalocf.zas.ui.Raiz
 
 class MainActivity : ComponentActivity() {
-    var pagina by mutableIntStateOf(0)
+    var pagina: Int get() = Zas.pagina; set(v) { Zas.pagina = v }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b); enableEdgeToEdge(); if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false

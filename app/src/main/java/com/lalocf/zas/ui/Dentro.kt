@@ -179,7 +179,7 @@ import com.lalocf.zas.core.*
     val permisos = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (fotos && !Galeria.puede(c)) Zas.decir("Elige “Permitir todas” para poder pasar todas tus fotos") else if (contactos && !tiene(c, Manifest.permission.READ_CONTACTS)) Zas.decir("Falta el permiso de contactos") else { cuenta(); va = true } }
     val carpeta = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u: Uri? -> if (u != null) { try { c.contentResolver.takePersistableUriPermission(u, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}; if (carpetas.none { it.first == u.toString() }) carpetas = carpetas + (u.toString() to (u.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.ifEmpty { null } ?: "Carpeta")) } }
     val q = para
-    if (va && q != null) LaunchedEffect(Unit) { Mudanza.empezar(q, fotos, contactos, carpetas.map { it.first }); Zas.dentro = null }
+    if (va && q != null) LaunchedEffect(Unit) { Mudanza.empezar(q, fotos, contactos, carpetas.map { it.first }); Zas.dentro = null; Zas.pagina = 0 }
     Cabecera("Cambiar de teléfono")
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Pasa lo tuyo al otro aparato por Wi-Fi. Si se corta, sigue donde iba y no repite nada. Déjalos cargando y con Zas abierta en los dos.", Modifier.padding(horizontal = 8.dp), color = cs.onSurfaceVariant)
@@ -187,7 +187,7 @@ import com.lalocf.zas.core.*
         Text("¿A cuál?", Modifier.padding(start = 8.dp, top = 8.dp), style = MaterialTheme.typography.titleMedium)
         Tarjeta { if (l.isEmpty()) Renglon(Icons.Rounded.PhonelinkSetup, "Abre Zas en el otro aparato", "Aquí va a aparecer") else l.forEachIndexed { i, e -> if (i > 0) Raya(); Renglon(iconoTipo(e.tipo), e.nombre, if (e.porRed || e.porQr) "En el mismo Wi-Fi" else "Entren al mismo Wi-Fi para que vaya rápido", sabor(e.id), { RadioButton(q?.clave == e.clave, null) }) { para = e } } }
         Text("¿Qué se lleva?", Modifier.padding(start = 8.dp, top = 8.dp), style = MaterialTheme.typography.titleMedium)
-        Tarjeta { Interruptor("Fotos y videos", cuantas?.let { "${it.first}, ${peso(it.second)}" } ?: "Los de este teléfono", fotos) { fotos = it }; Raya(); Interruptor("Contactos", "Llegan en un archivo que se abre y se agrega", contactos) { contactos = it }
+        Tarjeta { Interruptor("Fotos y videos", cuantas?.let { "${it.first} en total, ${peso(it.second)}" } ?: "Los de este teléfono", fotos) { fotos = it }; Raya(); Interruptor("Contactos", "Llegan en un archivo que se abre y se agrega", contactos) { contactos = it }
             for (x in carpetas) { Raya(); Renglon(Icons.Rounded.Folder, x.second, null, fin = { IconButton({ carpetas = carpetas - x }) { Icon(Icons.Rounded.Close, "Quitar ${x.second}") } }) }; Raya(); Renglon(Icons.Rounded.CreateNewFolder, "Agregar una carpeta", "Por ejemplo Documentos o Descargas") { carpeta.launch(null) } }
         Text("Los chats de otras apps, como WhatsApp, y las apps con sesión iniciada no se pueden pasar así: cada una tiene su propio respaldo.", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
     }

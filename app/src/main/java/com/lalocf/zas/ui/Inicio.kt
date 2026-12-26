@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -43,7 +44,8 @@ import com.lalocf.zas.core.*
     val sn = remember { SnackbarHostState() }
     LaunchedEffect(Zas.aviso) { Zas.aviso?.let { t -> sn.showSnackbar(t); Zas.aviso = null } }
     Box(Modifier.fillMaxSize().background(cs.background)) {
-        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
+        // Con otra pantalla encima, lo de atrás no existe para los lectores de pantalla
+        BoxWithConstraints((if (Zas.dentro != null) Modifier.clearAndSetSemantics {} else Modifier).fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))) {
             val ancho = maxWidth > 720.dp
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {

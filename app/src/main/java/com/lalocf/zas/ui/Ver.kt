@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -43,6 +44,8 @@ import com.lalocf.zas.core.*
 
 /** Una ventana que ocupa toda la pantalla, encima de lo que haya. Con [secreta] Android no deja tomar captura. */
 @Composable private fun Entera(cerrar: () -> Unit, secreta: Boolean = false, fondo: Color = Color.Black, c: @Composable BoxScope.() -> Unit) = Dialog(cerrar, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = if (secreta) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit)) {
+    val v = androidx.compose.ui.platform.LocalView.current; val claro = fondo.luminance() > .5f
+    SideEffect { (v.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w -> androidx.core.view.WindowCompat.getInsetsController(w, v).run { isAppearanceLightStatusBars = claro; isAppearanceLightNavigationBars = claro } } }
     Box(Modifier.fillMaxSize().background(fondo).windowInsetsPadding(WindowInsets.safeDrawing), content = c)
 }
 
