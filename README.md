@@ -12,6 +12,14 @@ Pasa lo que sea entre Android y iPhone, a quien esté cerca. Fotos, videos, arch
 - **Si no está cerca, espera:** se manda solo cuando aparezca.
 - **Enlace para alguien lejos:** con QR, de 1 a 7 días, contraseña y límite de descargas. Usa [storage.to](https://storage.to), que no acepta apps ni programas.
 - **Álbum entre varios:** todos escanean un QR, suben sus fotos y se llevan las de los demás.
+- **Juntar los teléfonos:** pones uno junto al otro y se abre el envío en los dos.
+- **A varios de un toque**, y **ver antes de bajar** para quedarte solo con lo que quieras.
+- **Chat sin internet**, con notas de voz y archivos, por Wi-Fi o Bluetooth.
+- **Carpeta compartida** entre tus aparatos de confianza.
+- **Fotos que se borran solas** y una **bandeja con huella o Face ID**.
+- **Cambiar de teléfono:** fotos, contactos y carpetas; si se corta, sigue donde iba.
+- **Respaldo de fotos a Nimbo.** En Android solo, al llegar a tu Wi-Fi; en iPhone, con Zas abierta.
+- **Pasarle Zas a otro Android** con un QR, sin internet.
 - **Pausar y seguir**, desde cualquiera de los dos aparatos, y mandar otra vez desde el historial.
 - **Pasar lo copiado** a tus aparatos de confianza con un toque.
 - **Nimbo** aparece como un aparato más, y los mods de FNF se abren en **FunkVault** (Android).

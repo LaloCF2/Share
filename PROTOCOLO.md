@@ -5,8 +5,9 @@ Está escrito dos veces: `core/` (Kotlin) e `ios/Nucleo` (Swift). Deben cambiar 
 ## Encontrarse
 - **Bonjour:** servicio `_zas._tcp`, TXT `i` (id), `n` (nombre), `k` (`android`, `tablet`, `iphone`, `ipad`, `pc`). En iPhone, también por AWDL (iPhone con iPhone sin Wi-Fi).
 - **Bluetooth:** servicio `5a617300-9b1e-4c1d-8a53-6c616c6f6366`. El anuncio trae los primeros 6 bytes del id (Android: datos del servicio; iPhone: nombre, en base64url).
-  - `…01` ficha (leer): `{i,n,k,p:puerto,a:[ip],v:3,w:Wi-Fi encendido,l:PSM del tubo o 0}`
+  - `…01` ficha (leer): `{i,n,k,p:puerto,a:[ip],v:4,w:Wi-Fi encendido,l:PSM del tubo o 0}`
   - `…02` buzón (escribir): `{t:"unete",s:red,c:clave,h:ip,p:puerto,k:token,i,n,q:resumen,b:bytes}` o `{t:"pide",i,n,q,b}`
+  - También en el buzón (v4): `{t:"junta",i}`, "se juntaron los teléfonos". El otro solo hace caso si también siente fuerte la señal.
   - `…03` red (leer): `{}` todavía no, `{no:1}` rechazado, `{no:2}` aceptó pero no se pudo por la red (que siga por Bluetooth), `{s,c,h,p}` la red directa
 - El id es el principio (8 bytes) del SHA-256 de la llave fija del aparato.
 
@@ -41,7 +42,7 @@ Los primeros 4 bytes deciden: `ZAS1` es la app; `GET`, `HEAD` o `POST` es el nav
 Cada registro: largo (4 bytes) + AES-256-GCM(tipo ‖ contenido). El nonce es 4 ceros + contador de 8 bytes por sentido. Tipo `J`: JSON. Tipo `D`: datos, hasta 256 KB.
 
 ## Conversación
-- Los dos: `{t:"hola",v:3,n,k,p:puerto,tok?}`
+- Los dos: `{t:"hola",v:4,n,k,p:puerto,tok?}`
 - Manda: `{t:"oferta",x:id,items:[{n,s,m,d,c,v?}],mini?}`. Texto, enlace, lugar y wifi viajan en `v`.
 - Recibe: `{t:"si",desde:[bytes que ya tiene]}` o `{t:"no",por:"rechazo"|"espacio"}`
 - Por cada archivo: `{t:"item",i,desde}`, datos, `{t:"fin",i}`
@@ -49,11 +50,20 @@ Cada registro: largo (4 bytes) + AES-256-GCM(tipo ‖ contenido). El nonce es 4 
 - **Pausa (v2):** cualquiera manda `{t:"pausa"}` y `{t:"sigue"}`. Mientras dura, el que manda suelta `{t:"late"}` cada 5 segundos para que la conexión siga viva. Solo se usa si el otro dijo `v` 2 o más.
 - **Acuse (v3, solo por Bluetooth):** el que recibe dice `{t:"voy",n:bytes}` cada 24 KB. El que manda no se adelanta más de 96 KB.
 - **Sonar (v3):** en lugar de la oferta, `{t:"suena"}`. Contesta `{t:"si"}` o `{t:"no"}` (solo suena para aparatos de confianza). Cualquiera lo para con `{t:"calla"}`.
-- Si se corta, el que manda vuelve a llamar con el mismo `x` y sigue sin preguntar otra vez.
+- Si se corta, el que manda vuelve a llamar con el mismo `x` y sigue sin preguntar otra vez. Si el que recibe ya había cancelado ese `x`, contesta `{t:"no",por:"alto"}`.
+
+### Lo de la versión 4
+- **La oferta** puede traer `borra` (segundos que se puede ver antes de borrarse), `ch:true` (va en una plática) y `mu` (id de una mudanza). Lo que lleva `borra` nunca se le manda a una versión anterior, no lleva `mini` y no se puede ver antes.
+- **Ver antes:** en vez de contestar la oferta, el que recibe puede pedir `{t:"mini",i,l:lado}` (JPEG) o `{t:"trozo",i,a:desde,n:bytes}`. Cada petición recibe **un solo** registro `D`, en el mismo orden, vacío si no se pudo. Después contesta `si` o `no` como siempre.
+- **Quedarse con algunas:** en `desde` se pone el tamaño completo de las que no se quieren, así las versiones viejas también se las saltan, y `no:[índices]` dice cuáles fueron.
+- **Mudanza:** varias ofertas con el mismo `mu`; aceptada la primera, las demás entran solas. El que recibe recuerda lo que ya tiene de ese aparato y lo da por hecho en `desde`. `{t:"item",i,desde,falta:true}` dice que esa cosa ya no se pudo leer; no lleva datos ni `fin`.
+- **Plática:** en lugar de la oferta, `{t:"chat",l:[{x:id,v:texto,d:ms}]}`. Contesta `si` o `no`. Los repetidos se reconocen por `x`. Archivos y notas de voz (`audio/mp4`) van como oferta con `ch`.
+- **Carpeta compartida:** en lugar de la oferta, `{t:"carpeta",l:[cosas]}`; contesta `{t:"si",l:[cosas]}` o `{t:"no"}` si no la comparte con ese aparato. Cada cosa es `{id,n,s,d,m,c,de,t,b?}`; `b:true` es una marca de que se quitó para todos. Primero baja el que llamó y luego el otro: `{t:"trae",id,a:desde}` recibe datos hasta completar `s`, o `{t:"falta"}`; termina con `{t:"ya"}`. Los archivos nunca se editan, así que no hay choques: mismo nombre con otro `id` son dos cosas.
 
 ## Página del navegador
-Todo cuelga de `/<clave>/`, que va en el QR y muere al cerrar. `#<id>` al final deja que otra app Zas se conecte; `#album` dice que es para el navegador.
+Todo cuelga de `/<clave>/`, que va en el QR y muere al cerrar. `#<id>` al final deja que otra app Zas se conecte; `#album` y `#app` dicen que es para el navegador.
 
 - `lista`: `{de,album?,zip,items:[{…,a:quién lo puso}]}`
 - `f/<n>`: el archivo, acepta `Range`. `m/<n>`: miniatura JPEG. `zip`: todo junto, sin comprimir.
+- Cuando se está pasando la app: la portada es una página para bajarla y `Zas.apk` es el propio APK instalado (solo Android).
 - `POST subir?n=&d=&de=` con la cabecera `X-Zas: 1`. `subir?c=texto` para textos.
