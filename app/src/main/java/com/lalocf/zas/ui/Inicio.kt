@@ -197,7 +197,7 @@ import com.lalocf.zas.core.*
             else if (t.estado == Estado.LISTO && t.items.size == 1) TextButton({ Acciones.abrir(c, t.items[0], t.lugares[0]) }) { Text(if (t.items[0].c == "texto") "Copiar" else if (t.items[0].c == "wifi") "Guardar red" else "Abrir") }
         }
         if (t.estado == Estado.PASANDO && t.via == "bluetooth" && t.total - t.hecho > 1_500_000) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            val on = Zas.wifiPrendido; Text(if (on) "Por Bluetooth va lento. Entren los dos al mismo Wi-Fi y se cambia solo." else "Por Bluetooth va lento. Con Wi-Fi se cambia solo.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            val on = Zas.wifiPrendido; Text(if (on) "Por Bluetooth va lento. Con el Wi-Fi encendido en los dos se cambia solo, aunque no haya internet." else "Por Bluetooth va lento. Enciende el Wi-Fi en los dos, aunque no haya internet, y se cambia solo.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             TextButton({ try { c.startActivity(Intent(if (android.os.Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) {} }) { Text(if (on) "Elegir Wi-Fi" else "Encender Wi-Fi") } }
         if (t.estado == Estado.PASANDO) { val f by animateFloatAsState(t.fraccion, tween(200), label = "f"); LinearProgressIndicator({ f }, Modifier.fillMaxWidth().padding(top = 10.dp, end = 12.dp).height(6.dp), drawStopIndicator = {}) }
     } }

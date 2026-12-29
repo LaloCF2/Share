@@ -81,7 +81,7 @@ final class Traspaso: ObservableObject, Identifiable, @unchecked Sendable {
     /// Cualquiera de los dos puede pausar; sigue cuando los dos quieren.
     var pausaMia = false, pausaOtro = false, encargo = false
     /// Por dónde va ("wifi", "directa" o "bluetooth") y si se está volviendo a conectar solo.
-    var via = "", cortado = false, mejorando = false, enUso = false
+    var via = "", cortado = false, mejorando = false, enUso = false, cambiando = false
     /// Iba por Bluetooth y se cortó: se vuelve directo a él, sin gastar tiempo buscando otra vez por el Wi-Fi.
     var aBluetooth = false
     /// Lo que quien recibe no quiso, y cuánto pesa.

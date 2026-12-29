@@ -285,8 +285,9 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
             }
         }
         func porBt() async throws -> Canal {
+            let apagado = !Red.wifiPrendido || !suWifi, esIphone = ["iphone", "ipad"].contains(f.s("k") ?? e.tipo)
             let x = try await k.tubo(psm) { [radio] in radio.soltar(b) }; queda = true
-            do { let c = try await nodo.porTubo(x, id: id); Bitacora.pon("por Bluetooth"); if let t = t { vigilar(t, c, k, o.clave) }; return c } catch { x.cancel(); throw error }
+            do { let c = try await nodo.porTubo(x, id: id); Bitacora.pon("por Bluetooth"); if let t = t { vigilar(t, c, k, o.clave, apagado: apagado, iphone: esIphone) }; return c } catch { x.cancel(); throw error }
         }
         guard let t = t else { if psm > 0 { return try await porBt() }; throw Falla.red("no contesta") }
         let mio = Red.wifiPrendido, esIphone = ["iphone", "ipad"].contains(f.s("k") ?? e.tipo)
@@ -297,13 +298,15 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         if !mio || !suWifi { throw Falla.puente("Enciende el Wi-Fi de \(mio ? e.nombre : "este iPhone"): ese Android no sabe pasarlo solo por Bluetooth") }
         aviso = misma ? "Tu Wi-Fi no deja que los aparatos se vean entre ellos. Se conectan directo" : "No están en el mismo Wi-Fi. Se conectan directo"
         do { return try await redDirecta(k, e, id, t) } catch {
-            Bitacora.pon("red directa: \(error.localizedDescription)"); guard psm > 0, !t.cancelado, case .puente? = error as? Falla else { throw error }
+            // Si ya iba pasando, cualquier tropiezo del cambio regresa al Bluetooth: no se pierde lo que lleva
+            var puente = false; if case .puente? = error as? Falla { puente = true }
+            Bitacora.pon("red directa: \(error.localizedDescription)"); guard psm > 0, !t.cancelado, puente || t.inicio != nil else { throw error }
             aviso = "Va por Bluetooth, más lento"; return try await porBt()
         }
     }
     private func redDirecta(_ k: EnlaceBle, _ e: Equipo, _ id: String?, _ t: Traspaso) async throws -> Canal {
-        t.estado = .esperando; cambio(t)
-        try await k.escribir(["t": "pide", "i": nodo.yo.id, "n": String(nombre.prefix(30)), "q": String(resumen(t.items).prefix(40)), "b": t.total, "v": 3])
+        if t.inicio == nil { t.estado = .esperando; cambio(t) }
+        try await k.escribir(["t": "pide", "i": nodo.yo.id, "n": String(nombre.prefix(30)), "q": String(resumen(t.items).prefix(40)), "b": t.total, "v": 3, "x": t.x])
         for _ in 0..<80 {
             try await Task.sleep(nanoseconds: 1_000_000_000); if t.cancelado { throw Falla.alto(porElOtro: false) }
             guard let r = try? await k.leer(Radio.redU) else { continue }
@@ -316,13 +319,19 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         }
         throw Falla.puente("\(e.nombre) no contestó")
     }
-    /// Mientras algo va por Bluetooth se revisa si ya comparten Wi-Fi: en cuanto se pueda, el envío se cambia solo y sigue donde iba.
-    private func vigilar(_ t: Traspaso, _ c: Canal, _ k: EnlaceBle, _ clave: String) {
-        Task { while t.estado.vivo {
+    /// Mientras algo va por Bluetooth se revisa si ya hay un camino más rápido, y el envío se cambia solo y sigue donde iba:
+    /// por el Wi-Fi que comparten o, si `apagado` decía que alguien lo tenía apagado y ya lo encendieron, por la red directa del Android.
+    private func vigilar(_ t: Traspaso, _ c: Canal, _ k: EnlaceBle, _ clave: String, apagado: Bool, iphone: Bool) {
+        Task { var listos = 0; while t.estado.vivo {
             try? await Task.sleep(nanoseconds: 4_000_000_000); if let a = t.canal, a !== c { return }
-            guard t.estado == .pasando, !t.quieto, !t.cortado, t.total - t.hecho > 600_000, !Red.direcciones().isEmpty else { continue }
-            let f = try? await k.leer(Radio.fichaU), e = equipos[clave], ips = (f?["a"] as? [String] ?? []).filter(Red.privada), p = Int(f?.n("p") ?? 0)
-            var l = ips.compactMap { Red.punto($0, p) }; if let x = e?.punto { l.append(x) }; guard !l.isEmpty, let x = try? await Red.conectar(l, limite: 2) else { continue }; x.cancel()
+            guard t.estado == .pasando, !t.quieto, !t.cortado, t.total - t.hecho > 600_000 else { continue }
+            let f = try? await k.leer(Radio.fichaU)
+            // Recién encendido se le dan unos segundos para caer en el Wi-Fi de siempre antes de que el Android arme el suyo
+            if apagado, !iphone, let f = f, (f["w"] as? Bool) != false, Red.wifiPrendido, t.total - t.hecho > 4_000_000 { listos += 1 } else { listos = 0 }
+            let e = equipos[clave], ips = (f?["a"] as? [String] ?? []).filter(Red.privada), p = Int(f?.n("p") ?? 0)
+            var l = Red.direcciones().isEmpty ? [] : ips.compactMap { Red.punto($0, p) }; if let x = e?.punto { l.append(x) }
+            var comun = false; if !l.isEmpty, let x = try? await Red.conectar(l, limite: 2) { x.cancel(); comun = true }
+            if !comun { if listos >= 3 { Bitacora.pon("ya encendieron el Wi-Fi: se cambia a la red directa"); aviso = "Wi-Fi encendido: se cambia a uno más rápido"; nodo.mejorar(t); return }; continue }
             if let e = e, !ips.isEmpty { vi(Equipo(id: e.id, nombre: "", tipo: "", ips: ips, puerto: p)) }; Bitacora.pon("ya hay Wi-Fi en común: se cambia"); aviso = "Ya comparten Wi-Fi: sigue más rápido"; nodo.mejorar(t); return
         } }
     }
@@ -371,11 +380,13 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         if m.s("t") == "ven" { let ips = (m["a"] as? [String] ?? []).filter(Red.privada).prefix(3); guard !ips.isEmpty, regresos < 3, let k = m.s("k") else { return }; regresos += 1
             Task { do { try await nodo.regresar(Array(ips), Int(m.n("p")), id: id, tok: k) } catch { Bitacora.pon("regreso a \(ips): \(error.localizedDescription)") }; regresos -= 1 }; return }
         guard m.s("t") == "unete" else { return }
-        if pedido != nil || entrante != nil || (ven == .confianza && confianza[id] == nil) { radio.respuestas[central] = ["no": 1]; return }
+        // Es algo que ya se estaba recibiendo y va a cambiar de camino: no se vuelve a preguntar
+        let seguido = m.s("x").map { nodo.cambiando(id, $0) } ?? false
+        if !seguido && (pedido != nil || entrante != nil || (ven == .confianza && confianza[id] == nil)) { radio.respuestas[central] = ["no": 1]; return }
         radio.respuestas[central] = [:]; let n = String((m.s("n") ?? "Alguien").prefix(30)), q = String((m.s("q") ?? "algo").prefix(40)), b = m.n("b")
         let una = UnaVez()
         let p = Pedido(de: id, nombre: n, que: q, bytes: b) { [weak self] si in
-            guard una.va(), let s = self else { return }; s.pedido = nil; if !si { s.radio.respuestas[central] = ["no": 1]; return }
+            guard una.va(), let s = self else { return }; if !seguido { s.pedido = nil }; if !si { s.radio.respuestas[central] = ["no": 1]; return }
             Task { let red = m.s("s") ?? ""
                 do { try await Puente.unir(red, m.s("c") ?? "") { s.redManual = $0 }
                     try await s.nodo.unirse(m.s("h") ?? "", Int(m.n("p")), id: id, tok: m.s("k") ?? "", bytes: b, intentos: s.redManual == nil ? 8 : 40) } catch {
@@ -383,6 +394,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
                     Bitacora.pon("puente: \(error.localizedDescription)"); s.nodo.darPase(id, b); s.radio.respuestas[central] = ["no": 2]; if m.n("v") < 3 || s.radio.psm == 0 { s.aviso = error.localizedDescription } }
                 s.redManual = nil; Puente.salir(red) }
         }
+        if seguido { p.responder(true); return }
         pedido = p; UINotificationFeedbackGenerator().notificationOccurred(.success)
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) { p.responder(false) }
     }

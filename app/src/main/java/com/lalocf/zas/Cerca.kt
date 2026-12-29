@@ -136,7 +136,11 @@ class Radio(private val c: Context) {
     private fun abrirServidor() {
         servidor?.close()
         val s = man.openGattServer(c, object : BluetoothGattServerCallback() {
-            override fun onConnectionStateChange(d: BluetoothDevice, st: Int, n: Int) { if (n == BluetoothProfile.STATE_DISCONNECTED) largos.remove(d.address) }
+            override fun onConnectionStateChange(d: BluetoothDevice, st: Int, n: Int) {
+                if (n == BluetoothProfile.STATE_DISCONNECTED) largos.remove(d.address)
+                // Al recibir también se pide la radio rápida, no solo al mandar
+                else if (n == BluetoothProfile.STATE_CONNECTED) try { servidor?.setPreferredPhy(d, BluetoothDevice.PHY_LE_2M_MASK, BluetoothDevice.PHY_LE_2M_MASK, BluetoothDevice.PHY_OPTION_NO_PREFERRED) } catch (_: Exception) {}
+            }
             override fun onCharacteristicReadRequest(d: BluetoothDevice, req: Int, off: Int, ch: BluetoothGattCharacteristic) {
                 if (off == 0 && ch.uuid == FICHA) cambioFicha()
                 val v = when (ch.uuid) { FICHA -> ficha; RED -> (respuestas[d.address] ?: "{}").toByteArray(); else -> ByteArray(0) }

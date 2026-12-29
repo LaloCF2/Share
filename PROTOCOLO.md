@@ -19,7 +19,7 @@ El que manda prueba en este orden y se queda con el primero que sirva:
 4. **Tubo de Bluetooth (v3):** canal L2CAP sin emparejar, al PSM `l` de la ficha. Por él va la misma conversación cifrada. Se usa si pesa hasta 1 MB, si alguien tiene apagado el Wi-Fi o si son dos iPhone.
 5. **Red directa**, la de abajo. Si no se puede, se regresa al tubo.
 
-Si va por Bluetooth y aparece un Wi-Fi en común, el que manda cuelga y vuelve a llamar por ahí: sigue donde iba. El que recibe espera 15 segundos antes de darlo por perdido.
+Si va por Bluetooth y aparece un Wi-Fi en común, el que manda cuelga y vuelve a llamar por ahí: sigue donde iba. Si se fue por Bluetooth porque alguien tenía el Wi-Fi apagado y ya lo encendieron los dos (y no caen en la misma red), cuelga y pasa a la red directa. En `unete` y `pide` va `x`, el envío que ya iba: así el que recibe no vuelve a preguntar y lo espera hasta 150 segundos.
 
 ## Sin Wi-Fi en común
 - Manda un Android: arma la red, escribe `unete`; el otro entra y le llama con el `token`. Se manda por esa misma conexión.
@@ -48,7 +48,7 @@ Cada registro: largo (4 bytes) + AES-256-GCM(tipo ‖ contenido). El nonce es 4 
 - Por cada archivo: `{t:"item",i,desde}`, datos, `{t:"fin",i}`
 - Recibe: `{t:"listo"}`. Cualquiera puede decir `{t:"alto"}`.
 - **Pausa (v2):** cualquiera manda `{t:"pausa"}` y `{t:"sigue"}`. Mientras dura, el que manda suelta `{t:"late"}` cada 5 segundos para que la conexión siga viva. Solo se usa si el otro dijo `v` 2 o más.
-- **Acuse (v3, solo por Bluetooth):** el que recibe dice `{t:"voy",n:bytes}` cada 24 KB. El que manda no se adelanta más de 96 KB.
+- **Acuse (v3, solo por Bluetooth):** el que recibe dice `{t:"voy",n:bytes}` cada 24 KB. El que manda no se adelanta más de 192 KB.
 - **Sonar (v3):** en lugar de la oferta, `{t:"suena"}`. Contesta `{t:"si"}` o `{t:"no"}` (solo suena para aparatos de confianza). Cualquiera lo para con `{t:"calla"}`.
 - Si se corta, el que manda vuelve a llamar con el mismo `x` y sigue sin preguntar otra vez. Si el que recibe ya había cancelado ese `x`, contesta `{t:"no",por:"alto"}`.
 

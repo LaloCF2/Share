@@ -285,6 +285,8 @@ object Zas {
 
     /** Lo que pesa hasta esto cabe rápido por Bluetooth: no vale la pena cambiar a nadie de red. */
     private const val CHICO = 1_000_000L
+    /** Con menos que esto por pasar, cambiar de camino tarda más que terminar por donde va. */
+    private const val VALE_RED = 4_000_000L
 
     /**
      * Busca el mejor camino, en este orden: el Wi-Fi que ya comparten (tocando de este lado y luego del otro), Bluetooth si es algo chico
@@ -320,7 +322,7 @@ object Zas {
                 }
             }
             sigue(); val puede = psm > 0 && Build.VERSION.SDK_INT >= 29
-            fun porBt(): Canal { val x = b.tubo(psm); queda = true; val c = try { nodo.porTubo(x, id) } catch (y: IOException) { queda = false; throw y }; anota("por Bluetooth"); if (t != null) vigilar(t, c, b, clave); return c }
+            fun porBt(): Canal { val apagado = !wifiPrendido || !suWifi; val x = b.tubo(psm); queda = true; val c = try { nodo.porTubo(x, id) } catch (y: IOException) { queda = false; throw y }; anota("por Bluetooth"); if (t != null) vigilar(t, c, b, clave, apagado); return c }
             if (t == null) { if (!puede) throw IOException("no contesta"); return porBt() }
             val mio = wifiPrendido
             if (puede && (yaBt || bytes <= CHICO || !mio || !suWifi)) try { return porBt() } catch (x: IOException) {
@@ -330,8 +332,9 @@ object Zas {
             if (!mio) throw Nodo.PuenteRoto("Enciende el Wi-Fi de este teléfono: ${if (Build.VERSION.SDK_INT < 29) "este Android" else e.nombre} no sabe pasarlo solo por Bluetooth")
             if (!suWifi) throw Nodo.PuenteRoto("Enciende el Wi-Fi de ${e.nombre}: este Android no sabe pasarlo solo por Bluetooth")
             decir(if (misma) "Tu Wi-Fi no deja que los aparatos se vean entre ellos. Se conectan directo" else "No están en el mismo Wi-Fi. Se conectan directo")
-            return try { redDirecta(b, e, id, t, que, bytes) } catch (x: Nodo.PuenteRoto) {
-                anota("red directa: ${x.message}"); if (!puede || t.cancelado) throw x; decir("Va por Bluetooth, más lento"); try { porBt() } catch (y: IOException) { anota("Bluetooth: ${y.message}"); throw x }
+            return try { redDirecta(b, e, id, t, que, bytes) } catch (x: IOException) {
+                // Si ya iba pasando, cualquier tropiezo del cambio regresa al Bluetooth: no se pierde lo que lleva
+                anota("red directa: ${x.message}"); if (!puede || t.cancelado || (x !is Nodo.PuenteRoto && t.inicio == 0L)) throw x; decir("Va por Bluetooth, más lento"); try { porBt() } catch (y: IOException) { anota("Bluetooth: ${y.message}"); throw x }
             }
         } finally { if (!queda) b.close() }
     }
@@ -339,8 +342,8 @@ object Zas {
         val red = try { Puente.crear(ctx) } catch (x: IOException) { throw Nodo.PuenteRoto(x.message ?: "No se pudo crear la red directa") }
         anota("red directa lista: ${red.ssid} ${red.banda}"); val tok = codigo(8); val llamada = nodo.esperarLlamada(tok)
         try {
-            b.escribir(Json.texto(mapOf("t" to "unete", "s" to red.ssid, "c" to red.clave, "h" to red.ip, "p" to nodo.puerto, "k" to tok, "i" to nodo.yo.id, "n" to ajustes.nombre.take(30), "q" to que.take(40), "b" to bytes, "v" to 3)))
-            t.estado = Estado.ESPERANDO; oyente.traspaso(t)
+            b.escribir(Json.texto(mapOf("t" to "unete", "s" to red.ssid, "c" to red.clave, "h" to red.ip, "p" to nodo.puerto, "k" to tok, "i" to nodo.yo.id, "n" to ajustes.nombre.take(30), "q" to que.take(40), "b" to bytes, "v" to 3, "x" to t.x)))
+            if (t.inicio == 0L) { t.estado = Estado.ESPERANDO; oyente.traspaso(t) }
             for (i in 0 until 100) {
                 try { return llamada.get(1, java.util.concurrent.TimeUnit.SECONDS).also { c -> if (id != null && c.idOtro != id) { c.cerrar(); throw IOException("no es el aparato que se buscaba") }; c.via = "directa" } } catch (_: java.util.concurrent.TimeoutException) {}
                 if (t.cancelado) throw IOException("cancelado")
@@ -349,13 +352,23 @@ object Zas {
             throw Nodo.PuenteRoto("${e.nombre} no se conectó a la red directa")
         } finally { nodo.olvidarLlamada(tok); Puente.soltarLuego(ctx) }
     }
-    /** Mientras algo va por Bluetooth se revisa si ya comparten Wi-Fi: en cuanto se pueda, el envío se cambia solo y sigue donde iba. */
-    private fun vigilar(t: Traspaso, c: Canal, b: EnlaceBle, clave: String) = fondo.execute {
+    /**
+     * Mientras algo va por Bluetooth se revisa si ya hay un camino más rápido, y el envío se cambia solo y sigue donde iba:
+     * por el Wi-Fi que comparten o, si [apagado] decía que alguien lo tenía apagado y ya lo encendieron, por una red directa.
+     */
+    private fun vigilar(t: Traspaso, c: Canal, b: EnlaceBle, clave: String, apagado: Boolean) = fondo.execute {
+        var listos = 0
         while (!c.cerrado && t.estado.vivo) {
-            Thread.sleep(4000); if (c.cerrado || t.estado != Estado.PASANDO || t.pausado || t.total - t.hecho < 600_000 || direcciones().isEmpty()) continue
-            val f = try { b.leerFicha() } catch (_: IOException) { null }; val ips = ((f?.textos("a")?.filter(::privada) ?: emptyList()) + (equipos[clave]?.ips ?: emptyList())).distinct() - direcciones().toSet(); val p = f?.n("p")?.toInt()?.takeIf { it > 0 } ?: equipos[clave]?.puerto ?: 0
-            if (ips.isEmpty() || p == 0 || !nodo.alcanza(ips, p)) continue
-            anota("ya hay Wi-Fi en común: se cambia"); equipos[clave]?.let { vi(it.copy(ips = ips, puerto = p)) }; Thread.sleep(150); decir("Ya comparten Wi-Fi: sigue más rápido"); nodo.mejorar(t); break
+            Thread.sleep(4000); if (c.cerrado || t.estado != Estado.PASANDO || t.pausado || t.total - t.hecho < 600_000) continue
+            val f = try { b.leerFicha() } catch (_: IOException) { null }
+            if (direcciones().isNotEmpty()) {
+                val ips = ((f?.textos("a")?.filter(::privada) ?: emptyList()) + (equipos[clave]?.ips ?: emptyList())).distinct() - direcciones().toSet(); val p = f?.n("p")?.toInt()?.takeIf { it > 0 } ?: equipos[clave]?.puerto ?: 0
+                if (ips.isNotEmpty() && p != 0 && nodo.alcanza(ips, p)) { anota("ya hay Wi-Fi en común: se cambia"); equipos[clave]?.let { vi(it.copy(ips = ips, puerto = p)) }; Thread.sleep(150); decir("Ya comparten Wi-Fi: sigue más rápido"); nodo.mejorar(t); break }
+            }
+            // Recién encendido se le dan unos segundos para caer en el Wi-Fi de siempre antes de armar uno propio
+            if (apagado && f != null && f["w"] != false && wifiPrendido && t.total - t.hecho > VALE_RED) {
+                if (++listos >= 3) { anota("ya encendieron el Wi-Fi: se cambia a la red directa"); decir("Wi-Fi encendido: se cambia a uno más rápido"); nodo.mejorar(t); break }
+            } else listos = 0
         }
     }
 
@@ -398,9 +411,11 @@ object Zas {
             fondo.execute { try { nodo.regresar(ips, p, id, k) } catch (x: IOException) { anota("regreso a $ips: ${x.message}") } finally { regresos.decrementAndGet() } }; return }
         val tipoMsg = m.s("t"); if (tipoMsg != "unete" && tipoMsg != "pide") return
         principal.post {
-            if (pedido != null || entrante != null) { radio.respuestas[dev.address] = "{\"no\":1}"; return@post }
+            // Es algo que ya se estaba recibiendo y va a cambiar de camino: no se vuelve a preguntar
+            val seguido = m.s("x")?.let { nodo.cambiando(id, it) } == true
+            if (!seguido && (pedido != null || entrante != null)) { radio.respuestas[dev.address] = "{\"no\":1}"; return@post }
             val p = Pedido(id, nombre, (m.s("q") ?: "algo").filter { it >= ' ' }.take(40), bytes) { si ->
-                principal.post { pedido = null; Avisos.quitarOferta(ctx) }
+                if (!seguido) principal.post { pedido = null; Avisos.quitarOferta(ctx) }
                 if (!si) { radio.respuestas[dev.address] = "{\"no\":1}"; return@Pedido }
                 fondo.execute {
                     try {
@@ -416,6 +431,7 @@ object Zas {
                         anota("puente: ${e.message}"); nodo.darPase(id, bytes); radio.respuestas[dev.address] = "{\"no\":2}"; if (m.n("v") < 3 || radio.psm == 0) decir(e.message ?: "No se pudo conectar") }
                 }
             }
+            if (seguido) { p.responder(true); return@post }
             pedido = p; if (!alFrente) avisarPendiente()
             principal.postDelayed({ if (pedido === p) p.responder(false) }, 60_000)
         }

@@ -1,5 +1,5 @@
 """Dos Android virtuales sin Wi-Fi en común: se deben encontrar por Bluetooth y, si el emulador deja, mandar por la red directa."""
-import os, re, subprocess, sys, time
+import hashlib, os, re, subprocess, sys, time
 import uiautomator2 as u2
 from PIL import Image
 os.makedirs('capturas', exist_ok=True); H = os.environ['ANDROID_HOME']; mal = []
@@ -61,6 +61,31 @@ try:
     for s in S:
         w = [x for x in sh(f"adb -s {s} logcat -d -s Zas | grep 'se cort'").splitlines()]; print(s, 'cortes:', len(w))
         if w: h = w[0][6:14]; print('REG', s, w[0]); [print('REG', x[:230]) for x in sh(f"adb -s {s} logcat -d -v time -t '{w[0][:5]} {h}.000' 2>/dev/null | head -0; adb -s {s} logcat -d | grep -iE 'bluetooth|l2c|btsock|bt_|gatt|rootcanal' | awk '$2 <= \"{h}.999\"' | tail -45").splitlines()]
+    # Encienden el Wi-Fi a medio envío, sin caer en la misma red: se debe pasar solo a la red directa, sin volver a preguntar
+    for s in S: sh(f'adb -s {s} shell svc wifi disable')
+    if a(description='Quitar todo').exists: a(description='Quitar todo').click()
+    open('/tmp/pelicula.mp4', 'wb').write(os.urandom(12_000_000)); sh(f'adb -s {S[0]} push /tmp/pelicula.mp4 /sdcard/Movies/pelicula.mp4')
+    sh(f'adb -s {S[0]} shell content call --uri content://media --method scan_volume --arg external_primary'); time.sleep(8)
+    i = re.search(r'_id=(\d+)', sh(f'adb -s {S[0]} shell content query --uri content://media/external/video/media --projection _id'))
+    if not i: ver('el video aparece en la galería', False)
+    else:
+        u = f'content://media/external/video/media/{i[1]}'
+        sh(f'adb -s {S[0]} shell am start -a android.intent.action.SEND -d {u} -t video/mp4 --eu android.intent.extra.STREAM {u} --grant-read-uri-permission -n com.lalocf.zas/.MainActivity')
+        a(textContains='Toca a quién').wait(timeout=20); time.sleep(2); a(text='Dos').click()
+        if not b(textContains='quiere mandarte algo').wait(timeout=90): ver('llega la pregunta del video', False)
+        else:
+            b(text='Aceptar').click(); ver('el video empieza por Bluetooth y avisa cómo ir más rápido', a(textContains='Por Bluetooth va lento').wait(timeout=60))
+            for s in S: sh(f'adb -s {s} shell svc wifi enable')
+            t0 = time.time(); otra = False
+            while time.time() - t0 < 300 and not b(textContains='Llegó de').exists:
+                for x in ('CONNECT', 'Connect', 'Conectar'):
+                    if b(text=x).exists: fotos('android pregunta por la red'); b(text=x).click(); break
+                otra = otra or b(textContains='quiere mandarte algo').exists; time.sleep(1)
+            r = sh(f"adb -s {S[0]} logcat -d -s Zas | grep -E 'encendieron el Wi-Fi|red directa' | tail -4"); print(r)
+            ver('se cambia solo a la red directa', 'se cambia a la red directa' in r and 'red directa lista' in r)
+            ver('no vuelve a preguntar', not otra)
+            h = sh(f"adb -s {S[1]} shell 'find /sdcard -name pelicula*.mp4 -exec md5sum {{}} +'"); ver('el video llega idéntico', hashlib.md5(open('/tmp/pelicula.mp4', 'rb').read()).hexdigest() in h)
+            print('      tardó', round(time.time() - t0), 's desde que se encendió el Wi-Fi')
     for s in S: sh(f'adb -s {s} shell svc wifi enable')
     time.sleep(15)
     time.sleep(12); manda('una app por la red directa', True, app=True)

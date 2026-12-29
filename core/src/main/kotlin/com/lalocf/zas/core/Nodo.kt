@@ -375,7 +375,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
         }
         oyente.traspaso(t)
     }
-    private companion object { const val VENTANA = 96_000L }
+    private companion object { const val VENTANA = 192_000L }
     class PuenteRoto(m: String) : IOException(m)
 
     fun cancelar(t: Traspaso) {
@@ -397,6 +397,9 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
     /** La persona ya dijo que sí por Bluetooth: la oferta de ese aparato, de ese tamaño, entra sin preguntar otra vez. */
     fun darPase(id: String, bytes: Long) { pases[id] = bytes }
 
+    /** El que manda va a cambiar de camino algo que ya se está recibiendo: no hay que volver a preguntar. */
+    fun cambiando(de: String, x: String): Boolean = aceptadas[de + x]?.takeIf { !it.cancelado && it.estado == Estado.PASANDO }?.also { it.cambiando = true } != null
+
     private fun recibir(c: Canal, h: Map<String, Any?>, pase: Long?) {
         var t: Traspaso? = null; var ent: Entrante? = null; var mio = false
         fun soltar() { if (mio) { mio = false; t?.uso?.release() } }
@@ -411,7 +414,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
             if (aceptadas[clave]?.cancelado == true) { c.json("t" to "no", "por" to "alto"); Thread.sleep(100); c.cerrar(); return }
             val previo = aceptadas[clave]?.takeIf { it.items == items && !it.cancelado }
             val tr = previo ?: Traspaso(o.s("x") ?: codigo(8), false, quien, items, o.s("mini")?.takeIf { it.length < 60_000 }, Modo(o.n("borra").coerceIn(0, 604_800).toInt(), o["ch"] == true, o.s("mu")?.take(40)))
-            t = tr; val antes = tr.canal; tr.canal = c; tr.pin = c.pin; tr.via = c.via
+            t = tr; val antes = tr.canal; tr.canal = c; tr.pin = c.pin; tr.via = c.via; tr.cambiando = false
             // Si volvió por otro camino, el anterior tiene que soltar el archivo antes de seguir
             if (antes != null && antes !== c) antes.cerrar(); if (!tr.uso.tryAcquire(10, TimeUnit.SECONDS)) throw IOException("ocupado"); mio = true; tr.cortado = false
             val conPase = (pase ?: pases.remove(quien.id)) == tr.total
@@ -470,7 +473,7 @@ class Nodo(val yo: Llave, private val nombre: () -> String, private val tipo: St
             // Un corte a medio camino se perdona unos segundos: el que manda vuelve a llamar solo
             if (tr != null && tr.estado == Estado.PASANDO && tr.canal === c && e is IOException && e !is Alto && !tr.cancelado && e.message?.contains("ENOSPC") != true) {
                 tr.velocidad = 0; tr.cortado = true; tr.causa = e.toString(); oyente.traspaso(tr)
-                for (i in 0 until if (c.socket is Tubo) 300 else 75) { if (tr.canal !== c || tr.estado != Estado.PASANDO) return; if (tr.cancelado) { terminar(tr, Alto(false)); return }; Thread.sleep(200) }
+                var i = 0; while (i++ < if (tr.cambiando) 750 else if (c.socket is Tubo) 300 else 75) { if (tr.canal !== c || tr.estado != Estado.PASANDO) return; if (tr.cancelado) { terminar(tr, Alto(false)); return }; Thread.sleep(200) }
                 if (tr.canal !== c || tr.estado != Estado.PASANDO) return; tr.cortado = false
             }
             if (tr != null && tr.estado != Estado.LISTO && tr.canal === c) {

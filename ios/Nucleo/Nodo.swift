@@ -154,6 +154,8 @@ final class Nodo: @unchecked Sendable {
     func olvidarLlamada(_ tok: String) { _ = tomar(tok) }
     /// La persona ya dijo que sí: la oferta de ese aparato, de ese tamaño, entra sin preguntar otra vez.
     func darPase(_ id: String, _ bytes: Int64) { l.lock(); pases[id] = bytes; l.unlock() }
+    /// El que manda va a cambiar de camino algo que ya se está recibiendo: no hay que volver a preguntar.
+    func cambiando(_ de: String, _ x: String) -> Bool { l.lock(); defer { l.unlock() }; guard let t = aceptadas[de + x], !t.cancelado, t.estado == .pasando else { return false }; t.cambiando = true; return true }
     private func tomarPase(_ id: String) -> Int64? { l.lock(); defer { l.unlock() }; return pases.removeValue(forKey: id) }
     private func saludar(_ c: Canal, _ tok: String?) async throws -> Obj {
         var o: Obj = ["t": "hola", "v": 4, "n": nombre(), "k": tipo, "p": puerto]; if let t = tok { o["tok"] = t }
@@ -314,7 +316,7 @@ final class Nodo: @unchecked Sendable {
                     let b = (try? h.read(upToCount: Int(min(Int64(c.trozo), x.item.s - p)))) ?? Data()
                     if b.isEmpty { try? await c.mandar(["t": "alto"]); throw Falla.fuente(x.item.corto + " cambió mientras se mandaba") }
                     try await c.mandar("D", b); p += Int64(b.count)
-                    if conAcuse { enviados += Int64(b.count); let v = t.hecho, d = Date(); while enviados - t.hecho > 96_000 && !t.cancelado && !t.quieto { if t.canal !== c { throw Falla.red("se cortó") }; if t.hecho == v && Date().timeIntervalSince(d) > 15 { throw Falla.red("no avanza") }; try await Task.sleep(nanoseconds: 4_000_000); if c.cerrado { throw Falla.red("se cortó") } } }
+                    if conAcuse { enviados += Int64(b.count); let v = t.hecho, d = Date(); while enviados - t.hecho > 192_000 && !t.cancelado && !t.quieto { if t.canal !== c { throw Falla.red("se cortó") }; if t.hecho == v && Date().timeIntervalSince(d) > 15 { throw Falla.red("no avanza") }; try await Task.sleep(nanoseconds: 4_000_000); if c.cerrado { throw Falla.red("se cortó") } } }
                     else { t.hecho += Int64(b.count); t.medir() }
                     if t.cancelado { try? await c.mandar(["t": "alto"]); throw Falla.alto(porElOtro: false) }
                 }
@@ -417,7 +419,7 @@ final class Nodo: @unchecked Sendable {
             let modo = Modo(borra: Int(min(max(0, o.n("borra")), 604_800)), chat: (o["ch"] as? Bool) == true, mudanza: o.s("mu").map { String($0.prefix(40)) })
             let t = previo ?? Traspaso(x: o.s("x") ?? azar(8).hex, envia: false, con: q, items: items, mini: mini, modo: modo); tr = t; let antes = t.canal; t.canal = c; t.via = c.via
             // Si volvió por otro camino, el anterior tiene que soltar el archivo antes de seguir
-            if let a = antes, a !== c { a.cerrar() }; for _ in 0..<100 where t.enUso { try await Task.sleep(nanoseconds: 100_000_000) }; t.enUso = true; mio = true; t.cortado = false
+            if let a = antes, a !== c { a.cerrar() }; for _ in 0..<100 where t.enUso { try await Task.sleep(nanoseconds: 100_000_000) }; t.enUso = true; mio = true; t.cortado = false; t.cambiando = false
             let mu = t.modo.mudanza.map { q.id + $0 }
             var sola: Bool? = previo != nil || (mu != nil && conocida(mu!)) || (pase ?? tomarPase(q.id)) == t.total ? true : nil
             if sola == nil { sola = await MainActor.run { () -> Bool? in if let o = self.oyente { return o.decidir(q.id) }; return nil } }
@@ -476,7 +478,7 @@ final class Nodo: @unchecked Sendable {
             var perdona = !((error as NSError).code == NSFileWriteOutOfSpaceError); if let x = error as? Falla { switch x { case .red: break; default: perdona = false } }
             if perdona, let t = tr, t.canal === c, t.inicio != nil, await MainActor.run(body: { t.estado == .pasando }), !t.cancelado {
                 t.velocidad = 0; t.cortado = true; await MainActor.run { oyente?.cambio(t) }
-                for _ in 0..<(c.con is Tubo ? 300 : 75) where t.canal === c && !t.cancelado { try? await Task.sleep(nanoseconds: 200_000_000) }
+                var n = 0; while n < (t.cambiando ? 750 : c.con is Tubo ? 300 : 75), t.canal === c, !t.cancelado { n += 1; try? await Task.sleep(nanoseconds: 200_000_000) }
                 if t.canal !== c { return }; t.cortado = false
             }
             if let t = tr, t.canal === c, await MainActor.run(body: { t.estado != .listo && t.estado.vivo && t.inicio != nil }) { await terminar(t, (error as NSError).code == NSFileWriteOutOfSpaceError ? Falla.puente("Se acabó el espacio") : error) }
