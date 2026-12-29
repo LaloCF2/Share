@@ -84,7 +84,7 @@ try:
             r = sh(f"adb -s {S[0]} logcat -d -s Zas | grep -E 'encendieron el Wi-Fi|red directa' | tail -4"); print(r)
             ver('se cambia solo a la red directa', 'se cambia a la red directa' in r and 'red directa lista' in r)
             ver('no vuelve a preguntar', not otra)
-            h = sh(f"adb -s {S[1]} shell 'find /sdcard -name pelicula*.mp4 -exec md5sum {{}} +'"); ver('el video llega idéntico', hashlib.md5(open('/tmp/pelicula.mp4', 'rb').read()).hexdigest() in h)
+            h = sh(f"adb -s {S[1]} shell \"find /sdcard/ -name 'pelicula*.mp4' -exec md5sum {{}} +\""); print(h); ver('el video llega idéntico', hashlib.md5(open('/tmp/pelicula.mp4', 'rb').read()).hexdigest() in h)
             print('      tardó', round(time.time() - t0), 's desde que se encendió el Wi-Fi')
     for s in S: sh(f'adb -s {s} shell svc wifi enable')
     time.sleep(15)
