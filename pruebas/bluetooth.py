@@ -61,31 +61,45 @@ try:
     for s in S:
         w = [x for x in sh(f"adb -s {s} logcat -d -s Zas | grep 'se cort'").splitlines()]; print(s, 'cortes:', len(w))
         if w: h = w[0][6:14]; print('REG', s, w[0]); [print('REG', x[:230]) for x in sh(f"adb -s {s} logcat -d -v time -t '{w[0][:5]} {h}.000' 2>/dev/null | head -0; adb -s {s} logcat -d | grep -iE 'bluetooth|l2c|btsock|bt_|gatt|rootcanal' | awk '$2 <= \"{h}.999\"' | tail -45").splitlines()]
-    # Encienden el Wi-Fi a medio envío, sin caer en la misma red: se debe pasar solo a la red directa, sin volver a preguntar
-    for s in S: sh(f'adb -s {s} shell svc wifi disable')
-    if a(description='Quitar todo').exists: a(description='Quitar todo').click()
-    open('/tmp/pelicula.mp4', 'wb').write(os.urandom(12_000_000)); sh(f'adb -s {S[0]} push /tmp/pelicula.mp4 /sdcard/Movies/pelicula.mp4')
-    sh(f'adb -s {S[0]} shell content call --uri content://media --method scan_volume --arg external_primary'); time.sleep(8)
-    i = re.search(r'_id=(\d+)', sh(f'adb -s {S[0]} shell content query --uri content://media/external/video/media --projection _id'))
-    if not i: ver('el video aparece en la galería', False)
-    else:
-        u = f'content://media/external/video/media/{i[1]}'
+    # Encienden el Wi-Fi a medio envío, sin caer en la misma red: se debe pasar solo a la red directa, sin volver a preguntar.
+    # La red directa entre emuladores a veces no aparece: entonces debe seguir por Bluetooth donde iba, y se intenta otra vez.
+    def cierra_dialogo():
+        if b(textContains='cancelled the request').exists: b(text='OK').click(); time.sleep(1)
+    def van(t):
+        e = a(textContains=' de 12 MB'); m = re.match(r'([\d.]+) (KB|MB)', e.info['text']) if e.exists else None
+        return float(m[1]) * (1000 if m[2] == 'MB' else 1) if m else -1
+    def pelicula(k):
+        for s in S: sh(f'adb -s {s} shell svc wifi disable'); sh(f'adb -s {s} logcat -c')
+        time.sleep(8)
+        if a(description='Quitar todo').exists: a(description='Quitar todo').click()
+        datos = os.urandom(12_000_000); open('/tmp/pelicula.mp4', 'wb').write(datos); nombre = f'pelicula{k}.mp4'
+        sh(f'adb -s {S[0]} push /tmp/pelicula.mp4 /sdcard/Movies/{nombre}'); sh(f'adb -s {S[0]} shell content call --uri content://media --method scan_volume --arg external_primary'); time.sleep(8)
+        i = re.findall(r'_id=(\d+)', sh(f'adb -s {S[0]} shell content query --uri content://media/external/video/media --projection _id'))
+        if not i: ver('el video aparece en la galería', False); return True
+        u = f'content://media/external/video/media/{max(map(int, i))}'
         sh(f'adb -s {S[0]} shell am start -a android.intent.action.SEND -d {u} -t video/mp4 --eu android.intent.extra.STREAM {u} --grant-read-uri-permission -n com.lalocf.zas/.MainActivity')
         a(textContains='Toca a quién').wait(timeout=20); time.sleep(2); a(text='Dos').click()
-        if not b(textContains='quiere mandarte algo').wait(timeout=90): ver('llega la pregunta del video', False)
-        else:
-            b(text='Aceptar').click(); ver('el video empieza por Bluetooth y avisa cómo ir más rápido', a(textContains='Por Bluetooth va lento').wait(timeout=60))
-            for s in S: sh(f'adb -s {s} shell svc wifi enable')
-            t0 = time.time(); otra = False
-            while time.time() - t0 < 300 and not b(textContains='Llegó de').exists:
-                for x in ('CONNECT', 'Connect', 'Conectar'):
-                    if b(text=x).exists: fotos('android pregunta por la red'); b(text=x).click(); break
-                otra = otra or b(textContains='quiere mandarte algo').exists; time.sleep(1)
-            r = sh(f"adb -s {S[0]} logcat -d -s Zas | grep -E 'encendieron el Wi-Fi|red directa' | tail -4"); print(r)
-            ver('se cambia solo a la red directa', 'se cambia a la red directa' in r and 'red directa lista' in r)
-            ver('no vuelve a preguntar', not otra)
-            h = sh(f"adb -s {S[1]} shell \"find /sdcard/ -name 'pelicula*.mp4' -exec md5sum {{}} +\""); print(h); ver('el video llega idéntico', hashlib.md5(open('/tmp/pelicula.mp4', 'rb').read()).hexdigest() in h)
-            print('      tardó', round(time.time() - t0), 's desde que se encendió el Wi-Fi')
+        if not b(textContains='quiere mandarte algo').wait(timeout=90): ver('llega la pregunta del video', False); return True
+        b(text='Aceptar').click(); ver('el video empieza por Bluetooth y avisa cómo ir más rápido', a(textContains='Por Bluetooth va lento').wait(timeout=60))
+        for s in S: sh(f'adb -s {s} shell svc wifi enable')
+        t0 = time.time(); otra = False; r = ''
+        while time.time() - t0 < 240 and not b(textContains='Llegó de').exists:
+            for x in ('CONNECT', 'Connect', 'Conectar'):
+                if b(text=x).exists: fotos('android pregunta por la red'); b(text=x).click(); break
+            otra = otra or b(textContains='quiere mandarte algo').exists; time.sleep(1)
+            r = sh(f"adb -s {S[0]} logcat -d -s Zas | grep -E 'encendieron el Wi-Fi|red directa' | tail -4")
+            if 'no entró' in r or 'no se conectó' in r: break
+        print(r); ver('se cambia solo a la red directa', 'se cambia a la red directa' in r and 'red directa lista' in r); ver('no vuelve a preguntar', not otra)
+        if 'no entró' in r or 'no se conectó' in r:
+            cierra_dialogo(); time.sleep(20); x = van(k); time.sleep(40); y = van(k); print('      por Bluetooth, KB:', x, '->', y)
+            ver('si la red directa no sale, sigue por Bluetooth donde iba', x > 500 and y > x)
+            if a(description='Cancelar').exists: a(description='Cancelar').click()
+            time.sleep(12); cierra_dialogo(); return False
+        h = sh(f"adb -s {S[1]} shell \"find /sdcard/ -name '{nombre}' -exec md5sum {{}} +\""); print(h); ver('el video llega idéntico', hashlib.md5(datos).hexdigest() in h)
+        print('      tardó', round(time.time() - t0), 's desde que se encendió el Wi-Fi'); return True
+    for k in (1, 2, 3):
+        if pelicula(k): break
+    else: ver('la red directa sale en alguno de los tres intentos', False)
     for s in S: sh(f'adb -s {s} shell svc wifi enable')
     time.sleep(15)
     time.sleep(12); manda('una app por la red directa', True, app=True)
