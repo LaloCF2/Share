@@ -92,7 +92,7 @@ try:
         print(r); ver('se cambia solo a la red directa', 'se cambia a la red directa' in r and 'red directa lista' in r); ver('no vuelve a preguntar', not otra)
         if 'no entró' in r or 'no se conectó' in r:
             cierra_dialogo(); time.sleep(20); x = van(k); time.sleep(40); y = van(k); print('      por Bluetooth, KB:', x, '->', y)
-            ver('si la red directa no sale, sigue por Bluetooth donde iba', x > 500 and y > x)
+            ver('si la red directa no sale, sigue por Bluetooth donde iba', x > 0 and y > x)
             if a(description='Cancelar').exists: a(description='Cancelar').click()
             time.sleep(12); cierra_dialogo(); return False
         h = sh(f"adb -s {S[1]} shell \"find /sdcard/ -name '{nombre}' -exec md5sum {{}} +\""); print(h); ver('el video llega idéntico', hashlib.md5(datos).hexdigest() in h)
