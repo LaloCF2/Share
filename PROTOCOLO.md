@@ -39,10 +39,10 @@ Los primeros 4 bytes deciden: `ZAS1` es la app; `GET`, `HEAD` o `POST` es el nav
 - llaves = HMAC(base, `"zas c>s"` ‖ 1) y HMAC(base, `"zas s>c"` ‖ 1)
 - código = primeros 4 bytes de HMAC(base, `"zas pin"` ‖ 1), módulo 10000
 
-Cada registro: largo (4 bytes) + AES-256-GCM(tipo ‖ contenido). El nonce es 4 ceros + contador de 8 bytes por sentido. Tipo `J`: JSON. Tipo `D`: datos, hasta 256 KB.
+Cada registro: largo (4 bytes) + AES-256-GCM(tipo ‖ contenido). El nonce es 4 ceros + contador de 8 bytes por sentido. Tipo `J`: JSON. Tipo `D`: datos, hasta 256 KB. Tipo `Z` (v5): un `D` apretado con DEFLATE sin cabecera; solo por Bluetooth y solo si ahorra al menos un 10 %.
 
 ## Conversación
-- Los dos: `{t:"hola",v:4,n,k,p:puerto,tok?}`
+- Los dos: `{t:"hola",v:5,n,k,p:puerto,tok?}`
 - Manda: `{t:"oferta",x:id,items:[{n,s,m,d,c,v?}],mini?}`. Texto, enlace, lugar y wifi viajan en `v`.
 - Recibe: `{t:"si",desde:[bytes que ya tiene]}` o `{t:"no",por:"rechazo"|"espacio"}`
 - Por cada archivo: `{t:"item",i,desde}`, datos, `{t:"fin",i}`
@@ -59,6 +59,24 @@ Cada registro: largo (4 bytes) + AES-256-GCM(tipo ‖ contenido). El nonce es 4 
 - **Mudanza:** varias ofertas con el mismo `mu`; aceptada la primera, las demás entran solas. El que recibe recuerda lo que ya tiene de ese aparato y lo da por hecho en `desde`. `{t:"item",i,desde,falta:true}` dice que esa cosa ya no se pudo leer; no lleva datos ni `fin`.
 - **Plática:** en lugar de la oferta, `{t:"chat",l:[{x:id,v:texto,d:ms}]}`. Contesta `si` o `no`. Los repetidos se reconocen por `x`. Archivos y notas de voz (`audio/mp4`) van como oferta con `ch`.
 - **Carpeta compartida:** en lugar de la oferta, `{t:"carpeta",l:[cosas]}`; contesta `{t:"si",l:[cosas]}` o `{t:"no"}` si no la comparte con ese aparato. Cada cosa es `{id,n,s,d,m,c,de,t,b?}`; `b:true` es una marca de que se quitó para todos. Primero baja el que llamó y luego el otro: `{t:"trae",id,a:desde}` recibe datos hasta completar `s`, o `{t:"falta"}`; termina con `{t:"ya"}`. Los archivos nunca se editan, así que no hay choques: mismo nombre con otro `id` son dos cosas.
+
+### Lo de la versión 5
+Nada de esto se le manda a una versión anterior.
+
+- **Ver qué trae un ZIP:** antes de contestar la oferta, `{t:"zip",i}`. Contesta un registro `D` con `{l:[{n,s}]}`, vacío si no se puede.
+- **Bajar solo una parte:** en vez de `si`, el que recibe manda `{t:"recorta",l:[{i,q:[renglones que SÍ quiere]}]}`. El que manda arma esos zips y vuelve a mandar la oferta con el mismo `x`. Solo pueden cambiar los zips pedidos, y solo para pesar menos.
+- **Lista compartida:** en lugar de la oferta, `{t:"lista",l:[renglones]}`; contesta `{t:"si",l:[renglones]}` o `{t:"no"}` (solo entre aparatos de confianza). En cada renglón gana el cambio más nuevo (`d`, en milisegundos); lo borrado queda marcado un mes.
+- **Sesión en vivo:** en lugar de la oferta, `{t:"vivo",q:"sala"|"camara"}`; contesta `si` o `no` y la conexión se queda abierta. `{t:"late"}` cada 5 segundos sin nada que mandar; `{t:"adios"}` cuelga. Los registros `D` son `[clase, quién, datos]`.
+  - *Sala* (walkie y grupo): `{t:"dice",de,v}` y `{t:"gente",l:[{n,v}],tu}`. Clase `a`: voz µ-law a 16 kHz. Quien la abre reparte a los demás.
+  - *Cámara*: clase `f` es un cuadro JPEG (se contesta `{t:"otro"}` para pedir el siguiente); al disparar, `{t:"foto",s}`, pedazos de clase `F` y `{t:"finfoto"}`.
+
+## Mensajes para alguien que está lejos
+Por un buzón público (ntfy.sh), que guarda 12 horas. Hace falta que los dos aparatos se hayan visto una vez, para conocer la llave pública del otro, y que cada uno tenga internet en algún momento.
+
+- secreto = HMAC(`"zas buzon 1"`, ECDH de las llaves fijas)
+- buzón de quien recibe: `zas` + los primeros 40 caracteres hex de HMAC(secreto, `"tema "` ‖ su id)
+- cada recado: base64 de iv(12) ‖ AES-256-GCM, con llave HMAC(secreto, `"sello"`) y el nombre del buzón como dato autenticado
+- `{t:"m",x,v,d,n}` es un mensaje; `{t:"a",x:[ids]}` avisa que llegaron
 
 ## Página del navegador
 Todo cuelga de `/<clave>/`, que va en el QR y muere al cerrar. `#<id>` al final deja que otra app Zas se conecte; `#album` y `#app` dicen que es para el navegador.
