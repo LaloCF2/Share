@@ -17,7 +17,7 @@ import com.lalocf.zas.core.*
 import java.io.File
 
 class Mensaje(val x: String, val mio: Boolean, val texto: String?, val item: Item?, val lugar: String?, val cuando: Long, estado: Int) {
-    /** 0 en camino, 1 entregado, 2 no llegó, 3 el otro tiene una versión vieja. */
+    /** 0 en camino, 1 entregado, 2 no llegó, 3 el otro tiene una versión vieja, 4 esperando en el buzón. */
     var estado by mutableIntStateOf(estado)
     val voz get() = item?.m == "audio/mp4"
 }
@@ -43,7 +43,7 @@ object Platicas {
     fun leida(p: Platica) { if (p.sinLeer > 0) { p.sinLeer = 0; guardar() }; Avisos.quitarMensaje(Zas.ctx, p.id) }
     fun borrar(p: Platica) { todas.remove(p.id); guardar() }
 
-    fun mandar(p: Platica, t: String) { val v = t.trim(); if (v.isEmpty()) return; p.l.add(Mensaje(codigo(6), true, v.take(20_000), null, null, System.currentTimeMillis(), 0)); guardar(); p.intento = 0; empujar(p) }
+    fun mandar(p: Platica, t: String) { val v = t.trim(); if (v.isEmpty()) return; p.l.add(Mensaje(codigo(6), true, v.take(20_000), null, null, System.currentTimeMillis(), 0)); guardar(); p.intento = 0; empujar(p); if (Zas.equipos[p.id.take(12)] == null) Lejos.dejar(p) }
     fun mandarCosas(p: Platica, l: List<Fuente>) {
         val e = Zas.equipos[p.id.take(12)] ?: return Zas.decir("${p.nombre} no está cerca. Los archivos salen cuando los dos están presentes")
         for (f in l) { if (f.item.c == "texto" || f.item.c == "enlace") { mandar(p, f.item.v ?: ""); continue }
@@ -55,11 +55,11 @@ object Platicas {
 
     fun aparecio(e: Equipo) { todas[e.id]?.let { empujar(it) } }
     private fun empujar(p: Platica) {
-        val e = Zas.equipos[p.id.take(12)] ?: return; val pend = p.l.filter { it.mio && it.texto != null && it.estado == 0 }
+        val e = Zas.equipos[p.id.take(12)] ?: return; val pend = p.l.filter { it.mio && it.texto != null && (it.estado == 0 || it.estado == 4) }
         if (p.va || pend.isEmpty() || System.currentTimeMillis() - p.intento < 15_000) return
         p.va = true; p.intento = System.currentTimeMillis()
         Zas.fondo.execute {
-            val r = try { Zas.nodo.platicar(Zas.canal(e), pend.map { Recado(it.x, it.texto!!, it.cuando) }) } catch (x: Exception) { Zas.anota("mensaje: ${x.message}"); null }
+            val r = try { Zas.nodo.platicar(Zas.canal(e), pend.map { Recado(it.x, it.texto!!, it.cuando) }) } catch (x: Exception) { Zas.anota("mensaje: ${x.message}"); Zas.principal.post { Lejos.dejar(p) }; null }
             Zas.principal.post { p.va = false; if (r != null) { pend.forEach { it.estado = when (r) { "si" -> 1; "viejo" -> 3; else -> 2 } }; guardar(); if (r == "no") Zas.decir("${p.nombre} no está recibiendo mensajes tuyos"); p.intento = 0; empujar(p) } }
         }
     }

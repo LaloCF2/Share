@@ -68,6 +68,8 @@ import com.lalocf.zas.core.*
     Zas.entrante?.let { HojaOferta(it) } ?: Zas.pedido?.let { HojaPedido(it) }
     if (Zas.web && !Zas.webOculta) HojaWeb()
     Zas.enlaceListo?.let { HojaEnlace(it) }
+    Pidiendo.pide?.let { HojaPideVivo(it) }
+    PreguntaLiberar()
     if (Zas.ajustes.bienvenida) Bienvenida { Zas.ajustes.bienvenida = false; permisos.launch(permisosCerca() + (if (android.os.Build.VERSION.SDK_INT >= 33) arrayOf(android.Manifest.permission.POST_NOTIFICATIONS) else emptyArray()) + (if (android.os.Build.VERSION.SDK_INT <= 28) arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) else emptyArray())) }
 }
 
@@ -176,6 +178,7 @@ import com.lalocf.zas.core.*
 }
 
 @Composable private fun EnCurso() {
+    if (SalaZas.activa) Tarjeta { Renglon(Icons.Rounded.Mic, "Walkie abierto", if (SalaZas.gente.isEmpty()) "Llamando a ${SalaZas.con}…" else "Con " + SalaZas.gente.joinToString(", "), fin = { TextButton({ SalaZas.colgar() }) { Text("Salir") } }) { Zas.dentro = Dentro.Sala } }
     if (Zas.web && Zas.webOculta) Tarjeta { Renglon(Icons.Rounded.PhotoLibrary, Zas.nodo.web.album?.nombre ?: "Sin app", if (Zas.nodo.web.album != null) "Álbum abierto, ${Zas.aportes} recibidas" else "La página sigue abierta", fin = { TextButton({ Zas.cerrarWeb() }) { Text("Cerrar") } }) { Zas.webOculta = false } }
     Zas.nReserva.let { for (x in Zas.reserva.lista().filter { it.borra > 0 && it.abierta == 0L }.take(3)) key(x.id) { Tarjeta { Renglon(Icons.Rounded.Timer, "${x.de} te mandó ${if (x.item.c == "foto") "una foto" else if (x.item.c == "video") "un video" else "un texto"} que se borra", "Se va a ver ${tiempo(x.borra)}. Ábrelo cuando estés listo.", fin = { TextButton({ Zas.fugaz = x }) { Text("Ver") } }) } } }
     if (Mudanza.plan != null || Mudanza.termino) TarjetaMudanza()
@@ -210,7 +213,7 @@ import com.lalocf.zas.core.*
     else Tarjeta(relleno = PaddingValues(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text(resumen(b.map { it.item }), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis); val p = b.sumOf { it.item.s }; Text((if (p > 0) peso(p) + ". " else "") + (if (Zas.varios != null) "Marca a quiénes" else "Toca a quién se lo mandas"), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant) }
-            IconButton({ b.clear(); Zas.borra = 0; Zas.varios = null }) { Icon(Icons.Rounded.Close, "Quitar todo") }
+            IconButton({ b.clear(); Zas.borra = 0; Zas.varios = null; Zas.ligeras = false; Zas.liberar = false }) { Icon(Icons.Rounded.Close, "Quitar todo") }
         }
         LazyRow(Modifier.padding(vertical = 14.dp).onGloballyPositioned { val r = it.boundsInRoot(); Vuelos.bandeja = androidx.compose.ui.geometry.Offset(r.left + r.width * .2f, r.center.y) }, horizontalArrangement = Arrangement.spacedBy(10.dp)) { itemsIndexed(b.take(40)) { i, f ->
             Box(Modifier.size(76.dp).hundir(RoundedCornerShape(20.dp)) { if (i < b.size) b.removeAt(i) }.semantics { contentDescription = "Quitar ${f.item.n}" }) { Mini(f, f.item.c, Modifier.fillMaxSize()) { Miniaturas.de(c, f) }
@@ -218,6 +221,8 @@ import com.lalocf.zas.core.*
         val vs = Zas.varios
         if (vs != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Grande("Cancelar", Modifier.weight(1f), suave = true) { Zas.varios = null }; Grande(if (vs.isEmpty()) "Marca a quiénes" else if (vs.size == 1) "Mandar a 1" else "Mandar a los ${vs.size}", Modifier.weight(1.5f), activo = vs.isNotEmpty()) { Zas.enviarAVarios() } }
         else { Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (b.any { it.item.c == "foto" && it.item.s >= 700_000 }) FilterChip(Zas.ligeras, { Zas.ligeras = !Zas.ligeras }, { Text("Fotos ligeras", Modifier.padding(vertical = 8.dp)) }, leadingIcon = { Icon(if (Zas.ligeras) Icons.Rounded.Check else Icons.Rounded.Compress, null) }, shape = CircleShape)
+            if (Zas.borra == 0 && b.any { !it.item.enOferta }) FilterChip(Zas.liberar, { Zas.liberar = !Zas.liberar }, { Text("Borrar de aquí al llegar", Modifier.padding(vertical = 8.dp)) }, leadingIcon = { Icon(if (Zas.liberar) Icons.Rounded.Check else Icons.Rounded.DeleteSweep, null) }, shape = CircleShape)
             if (Zas.equipos.size > 1) FilterChip(false, { Zas.varios = emptySet() }, { Text("A varios", Modifier.padding(vertical = 8.dp)) }, leadingIcon = { Icon(Icons.Rounded.Groups, null) }, shape = CircleShape)
             if (b.all { it.item.c in setOf("foto", "video", "texto", "enlace") }) FilterChip(Zas.borra > 0, { abrir(Hoja.Borra) }, { Text(if (Zas.borra > 0) "Se ve ${tiempo(Zas.borra)} y se borra" else "Que se borre solo", Modifier.padding(vertical = 8.dp)) }, leadingIcon = { Icon(Icons.Rounded.Timer, null) }, shape = CircleShape) }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { Grande("Agregar", Modifier.weight(1f), suave = true) { abrir(Hoja.Elegir(null)) }; Grande("Enlace", Modifier.weight(1f), suave = true) { abrir(Hoja.Enlazar) }; Grande("Sin app", Modifier.weight(1f), suave = true) { Zas.abrirWeb() } } }

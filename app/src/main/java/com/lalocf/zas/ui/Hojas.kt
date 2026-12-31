@@ -107,6 +107,10 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) { Vaso(e.id, e.tipo, -1f, false, false, Modifier.size(72.dp)); Column { Text(e.nombre, style = MaterialTheme.typography.headlineSmall); Text(listOf(when (e.tipo) { "iphone" -> "iPhone"; "ipad" -> "iPad"; "tablet" -> "Tablet"; "pc", "mac" -> "Computadora"; else -> "Android" }, if (e.porRed || e.porQr) "en el mismo Wi-Fi" else "cerca por Bluetooth").joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant) } }
             Spacer(Modifier.height(14.dp)); Interruptor("De confianza", "Lo que mande se acepta solo, sin preguntarte", conf) { Zas.ajustes.confiar(e.id, e.nombre, it) }
             if (e.id.length == 16) Renglon(null, "Platicar", "Mensajes y notas de voz, sin internet") { Platicas.con(e.id, e.nombre, e.tipo); Zas.dentro = Dentro.Charla(e.id); ir(null) }
+            if (e.id.length == 16 && e.tipo != "nube") {
+                Renglon(null, "Walkie-talkie", "Aprieta y habla, de dos o de varios") { ir(null); SalaZas.invitar(e) }
+                Renglon(null, "Ver su cámara", "Si acepta, ves lo que apunta y tomas la foto desde aquí") { ir(null); CamaraZas.pedir(e) }
+            }
             if (conf && e.tipo != "nube") Interruptor("Compartir mi carpeta", "Lo que metas en ella aparece también en ${e.nombre}", e.id in Zas.ajustes.carpetaCon) { Zas.compartirCarpeta(e.id, it) }
             Renglon(null, "Pasarle todo", "Fotos, contactos y carpetas, si es tu teléfono nuevo") { Zas.dentro = Dentro.Mudar(e); ir(null) }
             Renglon(null, "Ubicar", "Qué tan cerca está, hacerlo sonar y dónde lo viste") { ir(Hoja.Ubicar(e)) }
@@ -153,6 +157,7 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
     val carpeta = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> if (u != null) { cerrar(); Zas.fondo.execute { val l = Cosas.carpeta(c, u); if (l.isEmpty()) Zas.decir("Esa carpeta está vacía") else pon(l) } } }
     val contacto = rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { u -> if (u != null) { cerrar(); Zas.fondo.execute { pon(listOfNotNull(Cosas.contacto(c, u))) } } }
     val pContacto = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) contacto.launch(null) else Zas.decir("Hace falta el permiso de contactos para poder mandar uno") }
+    val escanear = escanerPdf { f -> cerrar(); pon(listOf(f)) }
     val pLugar = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r -> if (r.values.any { it }) { cerrar(); lugar(c, ::pon) } else Zas.decir("Hace falta el permiso de ubicación para mandar dónde estás") }
     val l = listOf<Triple<String, ImageVector, () -> Unit>>(
         Triple("Fotos", Icons.Rounded.Image) { fotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
@@ -165,9 +170,11 @@ private fun poner(l: List<Fuente>, para: Equipo?) { if (l.isEmpty()) Zas.decir("
         Triple("Carpeta", Icons.Rounded.Folder) { carpeta.launch(null) },
         Triple("Ubicación", Icons.Rounded.Place) { if (tiene(c, Manifest.permission.ACCESS_FINE_LOCATION)) { cerrar(); lugar(c, ::pon) } else pLugar.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) },
         Triple("Wi-Fi", Icons.Rounded.Wifi) { ir(Hoja.Wifi(para)) },
+        Triple("Escanear", Icons.Rounded.DocumentScanner) { escanear() },
     ).filter { a == null || it.first !in setOf("Texto", "App", "Wi-Fi") } + listOfNotNull<Triple<String, ImageVector, () -> Unit>>(
         if (para == null && a == null) Triple("Álbum", Icons.Rounded.PhotoLibrary) { ir(Hoja.Album) } else null,
         if (para == null && a == null && Zas.bandeja.isEmpty()) Triple("Sin app", Icons.Rounded.QrCode2) { Zas.abrirWeb() } else null)
+    LoUltimo({ f -> cerrar(); pon(listOf(f)) }, { u -> uris(listOf(u)) })
     for (fila in l.chunked(4)) Row(Modifier.fillMaxWidth()) { for ((t, i, f) in fila) Column(Modifier.weight(1f).hundir(RoundedCornerShape(20.dp), tocar = f).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Icon(i, null, Modifier.size(28.dp), tint = cs.primary); Text(t, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }; repeat(4 - fila.size) { Spacer(Modifier.weight(1f)) } }
 }
@@ -183,7 +190,9 @@ private fun android.content.Context.mainExecutorCompat() = androidx.core.content
 @Composable fun HojaOferta(e: Entrante) {
     val t = e.traspaso; val cs = MaterialTheme.colorScheme; var siempre by remember(e) { mutableStateOf(false) }; val img = remember(e) { Miniaturas.deTexto(t.mini)?.asImageBitmap() }
     var aparte by remember(e) { mutableStateOf(false) }; var no by remember(e) { mutableStateOf(emptySet<Int>()) }; var ver by remember(e) { mutableStateOf(false) }; val b = t.modo.borra
-    fun di(s: Boolean) { if (s && siempre) Zas.ajustes.confiar(t.con.id, t.con.nombre, true); Zas.fondo.execute { e.responder(s, no, aparte) } }
+    var recortes by remember(e) { mutableStateOf(mapOf<Int, Set<Int>>()) }; var zip by remember(e) { mutableStateOf<Int?>(null) }
+    fun di(s: Boolean) { if (s && siempre) Zas.ajustes.confiar(t.con.id, t.con.nombre, true); Zas.fondo.execute { e.responder(s, no, aparte, recortes) } }
+    zip?.let { i -> VerZip(e, i, recortes[i]) { x -> recortes = if (x == null) recortes - i else recortes + (i to x); zip = null } }
     if (ver) VerAntes(e, no, { no = it }) { ver = false }
     val quedan = t.items.indices.filter { it !in no }.map { t.items[it] }
     Base({ di(false) }) {
@@ -195,6 +204,7 @@ private fun android.content.Context.mainExecutorCompat() = androidx.core.content
         Text(if (t.modo.mudanza != null) "Va por partes. Esta trae ${resumen(t.items)}, y las demás entran sin preguntarte." else if (quedan.isEmpty()) "No elegiste nada" else resumen(quedan) + quedan.sumOf { it.s }.let { if (it > 0) ", ${peso(it)}" else "" }, Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleMedium)
         Text("Código ${t.pin}. Debe ser igual en el otro aparato.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
         if (e.puedeVer && t.modo.mudanza == null) Grande(if (t.items.size > 1) "Ver y elegir cuáles" else "Ver en grande", Modifier.fillMaxWidth().padding(top = 12.dp), suave = true) { ver = true }
+        for (i in t.items.indices.filter { it !in no && e.esZip(it) }.take(3)) Grande(if (recortes[i] != null) "Vas a bajar una parte. Cambiar" else "Ver qué trae" + if (t.items.size > 1) " ${t.items[i].n.substringAfterLast('/').take(22)}" else " el ZIP", Modifier.fillMaxWidth().padding(top = 12.dp), suave = true) { zip = i }
         if (b == 0 && t.modo.mudanza == null && !t.modo.chat) Row(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).toggleable(aparte, role = Role.Checkbox) { aparte = it }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(aparte, null, Modifier.padding(horizontal = 6.dp)); Text("Guardar en la bandeja con huella", Modifier.padding(start = 8.dp)) }
         Row(Modifier.padding(bottom = 10.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).toggleable(siempre, role = Role.Checkbox) { siempre = it }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { Checkbox(siempre, null, Modifier.padding(horizontal = 6.dp)); Text("Aceptar siempre lo que mande ${t.con.nombre}", Modifier.padding(start = 8.dp)) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Grande("Rechazar", Modifier.weight(1f), suave = true) { di(false) }; Grande(if (no.isEmpty()) "Aceptar" else "Aceptar ${quedan.size}", Modifier.weight(1f), activo = quedan.isNotEmpty()) { di(true) } }

@@ -27,6 +27,7 @@ import java.io.OutputStream
 
 /** Algo que está en otra app (galería, archivos…) y se lee desde ahí, sin copiarlo. */
 class FuenteUri(private val c: Context, val uri: Uri, override val item: Item) : Fuente {
+    override fun canal(): java.nio.channels.FileChannel? = try { c.contentResolver.openFileDescriptor(uri, "r")?.let { ParcelFileDescriptor.AutoCloseInputStream(it).channel } } catch (_: Exception) { null }
     override fun abrir(desde: Long): InputStream {
         try { c.contentResolver.openFileDescriptor(uri, "r")?.let { val e = ParcelFileDescriptor.AutoCloseInputStream(it); if (desde > 0) e.channel.position(desde); return e } } catch (_: Exception) {}
         val e = c.contentResolver.openInputStream(uri) ?: throw IOException("no abre"); var q = desde

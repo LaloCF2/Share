@@ -41,7 +41,7 @@ enum class Ven(val titulo: String, val detalle: String) {
 }
 
 /** Las pantallas que se abren encima de las pestañas. */
-sealed class Dentro { data object Carpeta : Dentro(); data object Aparte : Dentro(); data class Charla(val id: String) : Dentro(); data class Mudar(val e: Equipo?) : Dentro() }
+sealed class Dentro { data object Lista : Dentro(); data object Sala : Dentro(); data object Camara : Dentro(); data object Carpeta : Dentro(); data object Aparte : Dentro(); data class Charla(val id: String) : Dentro(); data class Mudar(val e: Equipo?) : Dentro() }
 
 object Zas {
     lateinit var ctx: Context; private set
@@ -65,6 +65,9 @@ object Zas {
     var misIps by mutableStateOf<List<String>>(emptyList())
     var aLaVista = false; private set
     var alFrente = false
+    /** El recuadro está en pantalla. */
+    var recuadro = false
+    private val ensenados = HashSet<String>()
     private var encendido = false
 
     /** Aparatos con los que ya se ha tratado: id → nombre|tipo. Sirven para mandarles algo aunque no estén cerca. */
@@ -107,6 +110,7 @@ object Zas {
         reserva = Reserva(File(ctx.filesDir, "aparte")) { principal.post { nReserva++; vigilarReserva() } }; nodo.reserva = reserva; vigilarReserva()
         carpeta = Carpeta(File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "Carpeta")) { principal.post { nCarpeta++; emparejado.clear(); emparejar() } }
         Platicas.cargar(ctx); Respaldo.cargar(); Respaldo.programar(ctx); Mudanza.cargar(); fondo.execute { File(ctx.filesDir, "abierto").deleteRecursively() }
+        Lejos.cargar(ctx); ListaZas.cargar(ctx)
         historial.addAll(Registro.leer(ctx)); Guardadito.cargar(ctx); radio = Radio(ctx); vecinos = Vecinos(ctx); Avisos.canales(ctx); Sonidos.preparar(ctx)
         nodo.web.reabrir = { i, l -> if (l.startsWith("content:")) FuenteUri(ctx, android.net.Uri.parse(l), i) else FuenteArchivo(File(l), i.c, i.n, i.m) }
         nodo.web.mini = { f -> Miniaturas.de(ctx, f, 320)?.let { b -> java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 76, it) }.toByteArray() } }
@@ -130,6 +134,9 @@ object Zas {
             override fun onLost(n: Network) { principal.removeCallbacks(cambioRed); principal.postDelayed(cambioRed, 600) }
         })
         nodo.esDirecta = { Puente.esMia(it) }
+        cm.registerNetworkCallback(android.net.NetworkRequest.Builder().addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED).build(), object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(n: Network) { principal.postDelayed({ Lejos.revisar(true) }, 1500) }
+        })
         // Al encender el Bluetooth o el Wi-Fi, Zas vuelve a aparecer sin tener que abrirla otra vez
         androidx.core.content.ContextCompat.registerReceiver(ctx, object : android.content.BroadcastReceiver() { override fun onReceive(c: Context, i: android.content.Intent) { principal.removeCallbacks(cambioRadio); principal.postDelayed(cambioRadio, 900) } },
             android.content.IntentFilter().apply { addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED); addAction(WifiManager.WIFI_STATE_CHANGED_ACTION) }, androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
@@ -145,7 +152,7 @@ object Zas {
         val visible = ajustes.ven != Ven.NADIE
         val busca = aLaVista || espera.isNotEmpty()
         vecinos.poner(anunciar = visible, buscar = busca); radio.poner(anunciar = visible, quiere = busca, suave = !aLaVista)
-        if (visible && ajustes.siempre || espera.isNotEmpty()) Servicio.encender(ctx) else if (!haySesion()) Servicio.apagar(ctx)
+        if (visible && (ajustes.siempre || ajustes.ven == Ven.TODOS || ajustes.ven == Ven.DIEZ) || espera.isNotEmpty()) Servicio.encender(ctx) else if (!haySesion()) Servicio.apagar(ctx)
         Mosaico.refrescar(ctx)
     }
     fun enPantalla(si: Boolean) { aLaVista = si; if (encendido) refrescar() }
@@ -155,7 +162,7 @@ object Zas {
         override fun run() {
             val t = System.currentTimeMillis()
             for ((k, e) in equipos.toMap()) if (!e.porQr && !e.porRed && t - e.visto > 25_000 && traspasos.none { it.estado.vivo && it.via == "bluetooth" }) equipos.remove(k)
-            emparejar(); ajustes.revisarDiez { refrescar() }; if (aLaVista && ++vuelta % 4 == 1) buscarNimbo()
+            emparejar(); ListaZas.sincronizar(); Lejos.revisar(); ajustes.revisarDiez { refrescar() }; if (aLaVista && ++vuelta % 4 == 1) buscarNimbo()
             // Los que entraron por QR no avisan cuando se van: se les toca la puerta de vez en cuando
             if (vuelta % 3 == 0) for (e in equipos.values.filter { it.porQr && !it.porRed }) if (traspasos.none { it.estado.vivo && it.con.id == e.id }) fondo.execute { if (!nodo.alcanza(e.ips, e.puerto)) principal.post { equipos[e.clave]?.let { if (it.ble == null) equipos.remove(it.clave) else equipos[it.clave] = it.copy(porQr = false) } } }
             enlaces.removeAll { !it.vivo }
@@ -235,15 +242,24 @@ object Zas {
     private fun buscarNimbo() { val n = nimbo ?: return; fondo.execute { Nimbo.buscar(900).firstOrNull { it.id == n.id }?.let { x -> if (x.ip != n.ip || x.puerto != n.puerto) principal.post { nimbo = n.con(x.ip, x.puerto); Guardadito.guardar(ctx) }; vi(Equipo("nimbo", n.nombre, "nube", listOf(x.ip), x.puerto)) } } }
     fun ponerNimbo(n: Nimbo?) { nimbo = n; Guardadito.guardar(ctx); equipos.remove("nimbo"); buscarNimbo() }
 
+    /** Traspasos que se mandan reducidos aunque vayan por Wi-Fi, porque así se pidió. */
+    private val ligeros = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val pideLigero = java.util.concurrent.atomic.AtomicInteger()
+    var ligeras by mutableStateOf(false)
+    var liberar by mutableStateOf(false)
+
     fun enviar(e: Equipo, cosas: List<Fuente>, modo: Modo = Modo(), alEmpezar: (Traspaso) -> Unit = {}, alFinal: ((Traspaso) -> Unit)? = null) {
         if (cosas.isEmpty()) return
+        val achica = ligeras && modo.mudanza == null; val libera = liberar && modo.mudanza == null && modo.borra == 0
         if (modo.borra > 0) { if (e.tipo == "nube") return decir("Lo que se borra solo no se puede guardar en la nube"); if (cosas.any { it.item.c !in setOf("foto", "video", "texto", "enlace") }) return decir("Solo las fotos, los videos y los textos se pueden borrar solos") }
         if (modo.mudanza == null) { Vuelos.lanzar(e.clave, cosas); if (alFrente) Sonidos.envio() }
         if (e.tipo == "nube") { val n = nimbo ?: return; val l = cosas.map { if (it.item.enOferta) Cosas.comoArchivo(ctx, it.item) else it }; fondo.execute { nodo.encargo(Persona("nimbo", n.nombre, "nube"), l.map { it.item }, null) { n.subir(l, it) }.also { anotarFuentes(it, l) } }; return }
         fondo.execute {
             val mini = cosas.firstOrNull { modo.borra == 0 && (it.item.c == "foto" || it.item.c == "video") }?.let { Miniaturas.enTexto(ctx, it) }
             val items = cosas.map { it.item }; val bytes = items.sumOf { it.s }; val clave = e.clave
-            val t = nodo.enviar(Persona(e.id, e.nombre, e.tipo), cosas, mini, modo) { t -> llamar(clave, e, t, resumen(items), bytes) }; alEmpezar(t); if (modo.borra == 0) anotarFuentes(t, cosas)
+            if (achica) pideLigero.incrementAndGet()
+            val t = nodo.enviar(Persona(e.id, e.nombre, e.tipo), cosas, mini, modo) { t -> if (achica) ligeros.add(t.x); llamar(clave, e, t, resumen(items), bytes) }; alEmpezar(t); if (modo.borra == 0) anotarFuentes(t, cosas)
+            if (libera) principal.post(object : Runnable { override fun run() { if (t.estado.vivo) principal.postDelayed(this, 500) else if (t.estado == Estado.LISTO && t.omitidos.isEmpty()) Liberar.pide = Liberar.Pide(e.nombre, cosas.filter { !it.item.enOferta }) } })
             if (alFinal != null) principal.post(object : Runnable { override fun run() { if (t.estado.vivo) principal.postDelayed(this, 300) else alFinal(t) } })
         }
     }
@@ -449,6 +465,30 @@ object Zas {
     private val pulsar = object : Runnable { override fun run() { pulso++; if (traspasos.any { it.estado.vivo }) { if (pulso % 6 == 0) traspasos.lastOrNull { it.estado == Estado.PASANDO }?.let { Avisos.avance(ctx, it) }; principal.postDelayed(this, 100) } else { pulsando = false; Avisos.sinAvance(ctx); candados(false); refrescar() } } }
 
     val oyente = object : Oyente {
+        override fun llave(id: String, publica: ByteArray) = Lejos.guardarLlave(id, publica)
+        /** Un zip grande se pregunta aunque sea de confianza: así se puede ver qué trae y bajar solo una parte. */
+        override fun decidir(id: String, items: List<Item>): Boolean? {
+            val r = decidir(id)
+            return if (r == true && ajustes.revisarZip && items.size == 1 && items[0].n.endsWith(".zip", true) && items[0].s > 5_000_000) null else r
+        }
+        override fun ajustar(t: Traspaso, via: String, fuentes: List<Fuente>): List<Fuente> {
+            val pedido = ligeros.remove(t.x)
+            if (!pedido && !(via == "bluetooth" && ajustes.ligerasBt && !t.modo.chat)) return fuentes
+            return fuentes.map { Ligeras.achicar(ctx, it) }
+        }
+        override fun lista(p: Persona): Lista? = if (p.id in ajustes.confianza && p.id !in ajustes.bloqueados) ListaZas.lista else null
+        override fun pidenVivo(p: Persona, pide: Map<String, Any?>): Boolean {
+            if (p.id in ajustes.bloqueados) return false
+            val que = pide.s("q") ?: return false; if (que != "sala" && que != "camara") return false
+            val conf = p.id in ajustes.confianza
+            if (!conf && (ajustes.ven == Ven.CONFIANZA || ajustes.ven == Ven.NADIE)) return false
+            // Al walkie de alguien de confianza se entra solo; la cámara siempre se pregunta
+            if (que == "sala" && conf && alFrente && !SalaZas.activa) return true
+            val f = java.util.concurrent.CompletableFuture<Boolean>(); val x = PideVivo(p, que, f)
+            principal.post { if (Pidiendo.pide != null) f.complete(false) else { Pidiendo.pide = x; if (!alFrente) Avisos.enVivo(ctx, p.nombre, que) } }
+            return try { f.get(55, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) { false } finally { principal.post { if (Pidiendo.pide === x) Pidiendo.pide = null } }
+        }
+        override fun enVivo(v: Vivo, pide: Map<String, Any?>) { if (pide.s("q") == "camara") CamaraZas.prestar(v) else SalaZas.entra(v) }
         override fun decidir(id: String): Boolean? = when {
             id in ajustes.bloqueados -> false
             id in ajustes.confianza -> true
@@ -473,6 +513,8 @@ object Zas {
         override fun traspaso(t: Traspaso) { principal.post {
             if (t !in traspasos) { traspasos.add(t); if (traspasos.size > 40) traspasos.removeAt(0) }
             pulso++; if (t.cortado) anota("se cortó en ${t.hecho}/${t.total}: ${t.causa}")
+            // Con permiso de mostrarse encima, al recibir sube el recuadro con el avance además del aviso
+            if (!t.envia && t.estado == Estado.PASANDO && !t.modo.chat && t.modo.mudanza == null && t.modo.borra == 0 && t.con.id != "respaldo" && ensenados.add(t.x) && !alFrente && !recuadro && Recuadro.puedeSalirSolo(ctx)) try { ctx.startActivity(Recuadro.ver(ctx)) } catch (_: Exception) {}
             radio.callada(traspasos.any { it.estado == Estado.PASANDO && it.via == "bluetooth" && !it.cortado })
             if (t.estado.vivo) { if (!pulsando) { pulsando = true; candados(true); if (aLaVista) Servicio.encender(ctx); principal.post(pulsar) } }
             else {
@@ -525,6 +567,10 @@ class Ajustes(c: Context) {
     /** Anotar dónde se vio por última vez a los aparatos conocidos. */
     var recordar by bool("recordar", false)
     var juntar by bool("juntar", true)
+    /** Mensajes para quien está lejos, por el buzón de internet. */
+    var lejos by bool("lejos", true)
+    var revisarZip by bool("revisarZip", true)
+    var ligerasBt by bool("ligerasBt", true)
     var respaldo by bool("respaldo", false)
     var respaldoTodo by bool("respaldoTodo", false)
     private val _carp = mutableStateOf(p.getStringSet("carpeta", emptySet())!!.toSet())

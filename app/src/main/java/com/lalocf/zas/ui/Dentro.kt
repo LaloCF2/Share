@@ -41,7 +41,7 @@ import com.lalocf.zas.core.*
 @Composable fun PantallaDentro(act: MainActivity, x: Dentro) {
     BackHandler { Zas.dentro = null }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).pointerInput(Unit) {}.windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) { when (x) { is Dentro.Carpeta -> PaginaCarpeta(); is Dentro.Aparte -> PaginaAparte(act); is Dentro.Charla -> PaginaCharla(x.id); is Dentro.Mudar -> PaginaMudar(x.e) } }
+        Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) { when (x) { is Dentro.Carpeta -> PaginaCarpeta(); is Dentro.Aparte -> PaginaAparte(act); is Dentro.Charla -> PaginaCharla(x.id); is Dentro.Mudar -> PaginaMudar(x.e); is Dentro.Lista -> PaginaLista(); is Dentro.Sala -> PaginaSala(); is Dentro.Camara -> PaginaCamara() } }
     }
 }
 @Composable private fun Cabecera(t: String, fin: @Composable RowScope.() -> Unit = {}) = Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 10.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -57,8 +57,13 @@ import com.lalocf.zas.core.*
     val cs = MaterialTheme.colorScheme; val l = Platicas.todas.values.filter { it.l.isNotEmpty() }.sortedByDescending { it.l.last().cuando }; val ya = l.map { it.id }.toSet()
     val cerca = Zas.equipos.values.filter { it.id.length == 16 && it.id !in ya }.sortedBy { it.nombre.lowercase() }; var borrar by remember { mutableStateOf<Platica?>(null) }
     borrar?.let { p -> AlertDialog({ borrar = null }, { TextButton({ Platicas.borrar(p); borrar = null }) { Text("Borrar") } }, dismissButton = { TextButton({ borrar = null }) { Text("Cancelar") } }, title = { Text("¿Borrar la plática con ${p.nombre}?") }, text = { Text("Se borra solo de este teléfono.") }) }
+    var llamar by remember { mutableStateOf(false) }; if (llamar) HojaLlamar { llamar = false }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item { Text("Chat", Modifier.padding(start = 8.dp, top = 14.dp, bottom = 14.dp), style = MaterialTheme.typography.displaySmall) }
+        item { Row(Modifier.padding(bottom = 8.dp).height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Cajon(Modifier.weight(1f).fillMaxHeight(), Icons.Rounded.Mic, "Walkie-talkie", if (SalaZas.activa) "Volver a la sala" else "Hablar o escribir con varios") { if (SalaZas.activa) Zas.dentro = Dentro.Sala else llamar = true }
+            Cajon(Modifier.weight(1f).fillMaxHeight(), Icons.Rounded.Checklist, "Lista compartida", ListaZas.n.let { ListaZas.lista.todo().count { !it.hecho }.let { k -> if (k == 0) "Mandado y pendientes" else if (k == 1) "Falta 1 cosa" else "Faltan $k cosas" } }) { Zas.dentro = Dentro.Lista }
+        } }
         if (l.isEmpty() && cerca.isEmpty()) item { Vacio(Icons.Rounded.Forum, "Platica sin internet", "Con quien esté cerca y tenga Zas abierta, por Wi-Fi o Bluetooth. Aquí van a salir los aparatos que se encuentren.") }
         items(l, { it.id }) { p -> val m = p.l.last(); val aqui = p.id.take(12) in Zas.equipos
             Row(Modifier.animateItem().fillMaxWidth().hundir(RoundedCornerShape(26.dp), largo = { borrar = p }) { Zas.dentro = Dentro.Charla(p.id) }.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -79,9 +84,10 @@ import com.lalocf.zas.core.*
     DisposableEffect(Unit) { onDispose { Voz.parar(false); Voz.callar() } }
     val micro = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) Voz.grabar(c) else Zas.decir("Hace falta el micrófono para grabar una nota de voz") }
     if (elegir) Base({ elegir = false }) { Text("Mandarle a ${p.nombre}", Modifier.padding(bottom = 14.dp), style = MaterialTheme.typography.headlineSmall); Opciones(null, {}, { l -> Platicas.mandarCosas(p, l) }) { elegir = false } }
-    Cabecera(p.nombre) { Text(if (aqui == null) "No está cerca" else if (aqui.porRed || aqui.porQr) "Mismo Wi-Fi" else "Por Bluetooth", Modifier.padding(end = 10.dp), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant) }
+    Cabecera(p.nombre) { Text(if (aqui == null) "No está cerca" else if (aqui.porRed || aqui.porQr) "Mismo Wi-Fi" else "Por Bluetooth", Modifier.padding(end = 6.dp), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+        if (aqui != null && aqui.tipo != "nube") IconButton({ SalaZas.invitar(aqui) }) { Icon(Icons.Rounded.Call, "Hablar por walkie con ${p.nombre}") } }
     Column(Modifier.fillMaxSize()) {
-        if (p.l.isEmpty()) Box(Modifier.weight(1f)) { Vacio(Icons.Rounded.Forum, "Escríbele a ${p.nombre}", "Va cifrado de un aparato al otro. Si se aleja, el mensaje sale solo cuando vuelva a estar cerca.") }
+        if (p.l.isEmpty()) Box(Modifier.weight(1f)) { Vacio(Icons.Rounded.Forum, "Escríbele a ${p.nombre}", if (Lejos.puede(p.id)) "Va cifrado. Si está lejos, un texto le llega cuando agarre internet; lo demás, cuando vuelva a estar cerca." else "Va cifrado de un aparato al otro. Si se aleja, el mensaje sale solo cuando vuelva a estar cerca.") }
         else LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp), lista, reverseLayout = true, verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 10.dp)) { items(p.l.reversed(), { it.x }) { m -> Burbuja(Modifier.animateItem(), p, m) } }
         Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (Voz.desde > 0) {
@@ -110,8 +116,8 @@ import com.lalocf.zas.core.*
             else if ((i.c == "foto" || i.c == "video") && m.lugar != null) Mini(m.x, i.c, Modifier.size(210.dp)) { Miniaturas.de(c, Acciones.uri(c, m.lugar), i.c, 400) }
             else Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { Icon(iconoClase(i.c), null, tint = t); Column { Text(i.n.substringAfterLast('/'), color = t, maxLines = 2, overflow = TextOverflow.Ellipsis); if (i.s > 0) Text(peso(i.s), color = t.copy(alpha = .75f), style = MaterialTheme.typography.labelMedium) } }
         }
-        val e = when { !m.mio -> null; m.estado == 0 -> if (m.item != null || aqui) "Mandando" else "Sale cuando ${p.nombre} esté cerca"; m.estado == 2 -> "No llegó. Toca para mandarlo otra vez"; m.estado == 3 -> "${p.nombre} tiene una versión vieja de Zas"; m === p.l.lastOrNull { it.mio } -> "Entregado"; else -> null }
-        if (e != null) Text(e, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium, color = if (m.estado > 1) cs.error else cs.onSurfaceVariant)
+        val e = when { !m.mio -> null; m.estado == 0 -> if (aqui) "Mandando" else if (m.item == null && Lejos.puede(p.id)) "Falta internet para mandarlo" else "Sale cuando ${p.nombre} esté cerca"; m.estado == 4 -> "Enviado, le llega cuando tenga internet"; m.estado == 2 -> "No llegó. Toca para mandarlo otra vez"; m.estado == 3 -> "${p.nombre} tiene una versión vieja de Zas"; m === p.l.lastOrNull { it.mio } -> "Entregado"; else -> null }
+        if (e != null) Text(e, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium, color = if (m.estado == 2 || m.estado == 3) cs.error else cs.onSurfaceVariant)
     }
 }
 

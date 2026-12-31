@@ -67,8 +67,16 @@ import com.lalocf.zas.core.*
             Interruptor("Recibir con la app cerrada", "Deja un aviso fijo pequeño. Gasta muy poca batería.", a.siempre) { a.siempre = it; if (!it) Servicio.apagar(c); Zas.refrescar() }; Raya()
             Interruptor("Fotos y videos a la galería", if (a.galeria) "Quedan en el álbum Zas" else "Quedan en Descargas, carpeta Zas", a.galeria) { a.galeria = it }; Raya()
             Interruptor("Juntar los teléfonos", "Pones uno junto al otro, con Zas abierta en los dos, y se abre el envío", a.juntar) { a.juntar = it }; Raya()
-            Interruptor("Copiar textos y enlaces", "Al llegar quedan listos para pegar", a.copiar) { a.copiar = it }
+            Interruptor("Copiar textos y enlaces", "Al llegar quedan listos para pegar", a.copiar) { a.copiar = it }; Raya()
+            Interruptor("Revisar los ZIP antes de recibirlos", "Si pesa más de 5 MB pregunta, aunque sea de confianza, para que veas qué trae", a.revisarZip) { a.revisarZip = it }; Raya()
+            Interruptor("Fotos ligeras por Bluetooth", "Se mandan reducidas y llegan mucho antes. Por Wi-Fi van completas.", a.ligerasBt) { a.ligerasBt = it }
         }
+        grupo("Con quien está lejos")
+        Tarjeta {
+            Interruptor("Mensajes a distancia", "Un texto para alguien que ya viste en persona viaja cifrado por un buzón gratis de internet (ntfy.sh) y le llega cuando agarre Wi-Fi o datos", a.lejos) { a.lejos = it; if (it) Lejos.revisar(true) }
+        }
+        grupo("Como Quick Share")
+        Tarjeta { SiempreVisible() }
         grupo("Apariencia")
         Tarjeta {
             Column(Modifier.padding(20.dp)) { Text("Tema", style = MaterialTheme.typography.bodyLarge); Spacer(Modifier.height(10.dp)); SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) { listOf("Automático", "Claro", "Oscuro").forEachIndexed { i, t -> SegmentedButton(a.tema == i, { a.tema = i }, SegmentedButtonDefaults.itemShape(i, 3), icon = {}) { Text(t, maxLines = 1) } } } }
@@ -84,7 +92,7 @@ import com.lalocf.zas.core.*
         grupo("Otro teléfono")
         Tarjeta { Renglon(Icons.Rounded.PhonelinkSetup, "Cambiar de teléfono", "Pasa fotos, contactos y carpetas de un jalón") { Zas.dentro = Dentro.Mudar(null) }; Raya(); Renglon(Icons.Rounded.InstallMobile, "Pasarle Zas a alguien", "Con un QR, directo de tu teléfono y sin internet") { Zas.darApp() } }
         grupo("Acerca de")
-        Tarjeta { Renglon(Icons.Rounded.Lock, "Cifrado de punta a punta", "Nada pasa por internet. En “Sin app” el navegador no puede cifrar: úsalo en un Wi-Fi de confianza."); Raya()
+        Tarjeta { Renglon(Icons.Rounded.Lock, "Cifrado de punta a punta", "Lo de cerca no pasa por internet; solo los mensajes a distancia y los enlaces. En “Sin app” el navegador no puede cifrar: úsalo en un Wi-Fi de confianza."); Raya()
             Renglon(Icons.Rounded.Code, "Zas ${BuildConfig.VERSION_NAME}, de LaloCF", "Ver el código") { try { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/LaloCF2/Share"))) } catch (_: Exception) {} } }
         Spacer(Modifier.height(16.dp))
     } }
