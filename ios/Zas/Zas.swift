@@ -68,6 +68,14 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     var senales: [String: Senal] = [:]
     private var origenes: [String: [String]] = [:], enCamino: Set<String> = [], intentos: [String: Date] = [:], vuelta = 0
     @Published var pagina = 0
+    /// Alguien pide hablar o ver la cámara.
+    @Published var pideVivo: PideVivo?
+    /// Solo para lo que está en la bandeja: mandar las fotos más chicas, y borrarlas de aquí al llegar.
+    @Published var ligeras = false
+    @Published var liberar = false
+    private var ligeros: Set<String> = [], internet: NWPathMonitor?
+    /// Lo que ya se quitó del recuadro de abajo.
+    @Published var ocultos: Set<String> = []
     /// Cambia cada décima mientras algo se mueve.
     @Published var pulso = 0
 
@@ -87,6 +95,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
         nodo = Nodo(yo: ll, tipo: t) { Zas.nombreActual() }
         radio = Radio(mio: ll.id); vecinos = Vecinos(mio: ll.id); web = Web(nodo: nodo)
         nodo.destino = guardado; nodo.oyente = self; historial = Zas.leerHistorial()
+        let red = NWPathMonitor(); internet = red; red.pathUpdateHandler = { r in if r.status == .satisfied { Task { @MainActor in Lejos.yo.revisar(true) } } }; red.start(queue: .global(qos: .utility))
         nodo.web = { [web] c, d in await web.atender(c, d) }
         carpetaCon = Set(p.stringArray(forKey: "carpeta") ?? [])
         reserva = Reserva(Guardado.interno.appendingPathComponent("aparte")) { Task { @MainActor in Zas.yo.nReserva += 1; Zas.yo.vigilarReserva() } }; nodo.reserva = reserva
@@ -113,6 +122,9 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     func bienvenido() { p.set(true, forKey: "bienvenido"); activar(); UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } }
     /// iOS duerme las apps que no están en pantalla: se termina lo que esté pasando y luego se apaga todo.
     func pausar() {
+        CamaraZas.yo.colgar()
+        // El walkie abierto sigue con la pantalla apagada: es audio
+        if SalaZas.yo.activa { return }
         if hayVivos || webAbierta {
             guard fondo == .invalid else { return }; if hayVivos { Despierto.yo.poner(true) }
             fondo = UIApplication.shared.beginBackgroundTask { [weak self] in Task { @MainActor in guard let s = self else { return }; if !Despierto.yo.activo { s.dormir() }; UIApplication.shared.endBackgroundTask(s.fondo); s.fondo = .invalid } }
@@ -122,7 +134,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     private func reanunciar() { if ven != .nadie, !nodo.anunciado, !hayVivos, entrante == nil, !webAbierta, vuelta % 3 == 0 { nodo.reanunciar() } }
     private func limpiar() {
         vuelta += 1; reanunciar(); if vuelta % 4 == 1 { buscarNimbo() }
-        if !carpetaCon.isEmpty { let k = comun!, n = nombre; Task.detached { k.revisar(n) } }; emparejar()
+        if !carpetaCon.isEmpty { let k = comun!, n = nombre; Task.detached { k.revisar(n) } }; emparejar(); ListaZas.yo.sincronizar(); Lejos.yo.revisar()
         if recuerdos.enlaces.contains(where: { !$0.vivo }) { recuerdos.enlaces.removeAll { !$0.vivo } }
         // Los que entraron por QR no avisan cuando se van: se les toca la puerta de vez en cuando
         if vuelta % 3 == 0 { for e in equipos.values where e.porQr && e.punto == nil && !traspasos.contains(where: { $0.estado.vivo && $0.con.id == e.id }) { let l = e.ips.compactMap { Red.punto($0, e.puerto) }; Task { if let c = try? await Red.conectar(l, limite: 2) { c.cancel() } else if equipos[e.clave]?.ble != nil { equipos[e.clave]?.porQr = false } else { equipos[e.clave] = nil } } } }
@@ -213,12 +225,14 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     }
     func enviar(_ e: Equipo, _ f: [Fuente], _ modo: Modo = Modo(), _ alFinal: ((Traspaso) -> Void)? = nil, alEmpezar: ((Traspaso) -> Void)? = nil) {
         guard !f.isEmpty else { return }
+        let achica = ligeras && modo.mudanza == nil, libera = liberar && modo.mudanza == nil && modo.borra == 0 && !modo.chat
         if modo.borra > 0 { if e.tipo == "nube" { aviso = "Lo que se borra solo no se puede guardar en la nube"; return }; if f.contains(where: { !["foto", "video", "texto", "enlace"].contains($0.item.c) }) { aviso = "Solo las fotos, los videos y los textos se pueden borrar solos"; return } }
         if modo.mudanza == nil { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); Vuelos.yo.lanzar(e.clave, f); Sonidos.envio() }
         if e.tipo == "nube" { guard let n = recuerdos.nimbo else { return }; let l = f.map { $0.item.enOferta ? Origen.comoArchivo($0.item) : $0 }; let t = nodo.encargo(Persona(id: "nimbo", nombre: n.nombre, tipo: "nube"), l.map(\.item)) { try await n.subir(l, $0) }; origenes[t.x] = l.map { Origen.de($0) }; return }
         Task {
             let mini = modo.borra > 0 || modo.mudanza != nil ? nil : await Miniaturas.enTexto(f.first { $0.item.c == "foto" || $0.item.c == "video" })
-            let t = nodo.enviar(a: Persona(id: e.id, nombre: e.nombre, tipo: e.tipo), f, mini: mini, modo: modo) { t in try await self.llamar(e, t) }; alEmpezar?(t); if modo.borra == 0 && modo.mudanza == nil { origenes[t.x] = f.map { Origen.de($0) } }
+            let t = nodo.enviar(a: Persona(id: e.id, nombre: e.nombre, tipo: e.tipo), f, mini: mini, modo: modo) { t in if achica { await MainActor.run { _ = self.ligeros.insert(t.x) } }; return try await self.llamar(e, t) }; alEmpezar?(t);
+            if libera { Task { while t.estado.vivo { try? await Task.sleep(nanoseconds: 500_000_000) }; if t.estado == .listo && t.omitidos.isEmpty { let l = f.filter { !$0.item.enOferta && $0.url != nil }; if !l.isEmpty { Liberar.yo.pide = Liberar.Pide(nombre: e.nombre, cosas: l) } } } }; if modo.borra == 0 && modo.mudanza == nil { origenes[t.x] = f.map { Origen.de($0) } }
             if let g = alFinal { while t.estado.vivo { try? await Task.sleep(nanoseconds: 300_000_000) }; g(t) }
         }
     }
@@ -403,6 +417,36 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
 
     private var porBluetooth: Bool { traspasos.contains { $0.estado == .pasando && $0.via == "bluetooth" && !$0.cortado } }
     var hayVivos: Bool { traspasos.contains { $0.estado.vivo } || Mudanza.yo.va }
+    func llave(_ id: String, _ publica: Data) { Lejos.yo.guardarLlave(id, publica) }
+    /// Un zip grande se pregunta aunque sea de confianza: así se ve qué trae y se baja solo una parte.
+    func decidir(_ id: String, _ items: [Item]) -> Bool? {
+        let r = decidir(id)
+        if r == true, p.object(forKey: "revisarZip") as? Bool ?? true, items.count == 1, items[0].n.lowercased().hasSuffix(".zip"), items[0].s > 5_000_000 { return nil }
+        return r
+    }
+    func ajustar(_ t: Traspaso, _ via: String, _ fuentes: [Fuente]) async -> [Fuente] {
+        let pedido = ligeros.remove(t.x) != nil
+        if !pedido && !(via == "bluetooth" && (p.object(forKey: "ligerasBt") as? Bool ?? true) && !t.modo.chat) { return fuentes }
+        return await Task.detached { fuentes.map(Ligeras.achicar) }.value
+    }
+    func lista(_ q: Persona) -> ListaComun? { confianza[q.id] != nil && bloqueados[q.id] == nil ? ListaZas.yo.lista : nil }
+    /// La voz de alguien de confianza entra sola con la app a la vista; la cámara siempre se pregunta.
+    func pidenVivo(_ q: Persona, _ pide: Obj) async -> Bool {
+        guard bloqueados[q.id] == nil, let que = pide.s("q"), que == "sala" || que == "camara" else { return false }
+        let alFrente = UIApplication.shared.applicationState == .active
+        if que == "sala" && confianza[q.id] != nil && alFrente { return true }
+        if confianza[q.id] == nil && (ven == .confianza || ven == .nadie) { return false }
+        if pideVivo != nil { return false }
+        if !alFrente { notificar(que == "sala" ? "\(q.nombre) quiere hablar contigo" : "\(q.nombre) quiere ver tu cámara", "Abre Zas para contestar") }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        return await withCheckedContinuation { k in
+            let una = UnaVez()
+            let x = PideVivo(quien: q, que: que) { [weak self] si in guard una.va() else { return }; self?.pideVivo = nil; k.resume(returning: si) }
+            pideVivo = x
+            DispatchQueue.main.asyncAfter(deadline: .now() + 55) { x.responder(false) }
+        }
+    }
+    func enVivo(_ v: Vivo, _ pide: Obj) { if pide.s("q") == "camara" { CamaraZas.yo.prestar(v) } else { SalaZas.yo.entra(v) } }
     func decidir(_ id: String) -> Bool? { if bloqueados[id] != nil { return false }; if confianza[id] != nil { return true }; return ven == .confianza || ven == .nadie ? false : nil }
     /// Si ya hay una pregunta en pantalla, la nueva espera su turno.
     func oferta(_ e: Entrante) { if entrante != nil { colaOfertas.append(e); return }; entrante = e; UINotificationFeedbackGenerator().notificationOccurred(.success); if UIApplication.shared.applicationState != .active { notificar("\(e.traspaso.con.nombre) quiere mandarte algo", resumen(e.traspaso.items)) } }

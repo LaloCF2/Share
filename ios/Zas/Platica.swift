@@ -2,7 +2,7 @@ import AVFoundation
 import SwiftUI
 
 struct Mensaje: Codable, Identifiable, Equatable { var x: String, mio: Bool, texto: String?, item: Item?, lugar: String?, cuando: Date
-    /// 0 en camino, 1 entregado, 2 no llegó, 3 el otro tiene una versión vieja.
+    /// 0 en camino, 1 entregado, 2 no llegó, 3 el otro tiene una versión vieja, 4 esperando en el buzón.
     var estado: Int
     var id: String { x }; var voz: Bool { item?.m == "audio/mp4" } }
 struct Platica: Codable, Identifiable, Equatable { var id: String, nombre: String, tipo: String, l: [Mensaje] = [], sinLeer = 0 }
@@ -21,8 +21,11 @@ struct Platica: Codable, Identifiable, Equatable { var id: String, nombre: Strin
     func leida(_ id: String) { if (todas[id]?.sinLeer ?? 0) > 0 { todas[id]!.sinLeer = 0; guardar() } }
     func borrar(_ id: String) { todas[id] = nil; guardar() }
     private func poner(_ id: String, _ x: String, _ e: Int) { if let i = todas[id]?.l.firstIndex(where: { $0.x == x }) { todas[id]!.l[i].estado = e } }
+    func esperaEnBuzon(_ id: String, _ x: String) { if todas[id]?.l.first(where: { $0.x == x })?.estado == 0 { poner(id, x, 4); guardar() } }
+    /// El otro contestó que ya los tiene.
+    func entregados(_ id: String, _ xs: Set<String>) { for x in xs { poner(id, x, 1) }; guardar() }
 
-    func mandar(_ id: String, _ t: String) { let v = t.trimmingCharacters(in: .whitespacesAndNewlines); if v.isEmpty { return }; todas[id]?.l.append(Mensaje(x: azar(6).hex, mio: true, texto: String(v.prefix(20_000)), item: nil, lugar: nil, cuando: Date(), estado: 0)); guardar(); intentos[id] = nil; empujar(id) }
+    func mandar(_ id: String, _ t: String) { let v = t.trimmingCharacters(in: .whitespacesAndNewlines); if v.isEmpty { return }; todas[id]?.l.append(Mensaje(x: azar(6).hex, mio: true, texto: String(v.prefix(20_000)), item: nil, lugar: nil, cuando: Date(), estado: 0)); guardar(); intentos[id] = nil; empujar(id); if Zas.yo.equipos[String(id.prefix(12))] == nil { Lejos.yo.dejar(id) } }
     func mandarCosas(_ id: String, _ l: [Fuente]) {
         guard let e = Zas.yo.equipos[String(id.prefix(12))] else { Zas.yo.aviso = "\(todas[id]?.nombre ?? "") no está cerca. Los archivos salen cuando los dos están presentes"; return }
         for f in l { if f.item.c == "texto" || f.item.c == "enlace" { mandar(id, f.item.v ?? ""); continue }
@@ -37,8 +40,8 @@ struct Platica: Codable, Identifiable, Equatable { var id: String, nombre: Strin
     func aparecio(_ e: Equipo) { if todas[e.id] != nil { empujar(e.id) } }
     private func empujar(_ id: String) {
         guard let e = Zas.yo.equipos[String(id.prefix(12))], let p = todas[id], !va.contains(id), Date().timeIntervalSince(intentos[id] ?? .distantPast) > 15 else { return }
-        let pend = p.l.filter { $0.mio && $0.item == nil && $0.estado == 0 }; if pend.isEmpty { return }; va.insert(id); intentos[id] = Date()
-        Task { var r: String?; do { r = try await Zas.yo.nodo.platicar(try await Zas.yo.canal(e), pend.map { Recado(x: $0.x, texto: $0.texto ?? "", cuando: Int64($0.cuando.timeIntervalSince1970 * 1000)) }) } catch { Bitacora.pon("mensaje: \(error.localizedDescription)") }
+        let pend = p.l.filter { $0.mio && $0.item == nil && ($0.estado == 0 || $0.estado == 4) }; if pend.isEmpty { return }; va.insert(id); intentos[id] = Date()
+        Task { var r: String?; do { r = try await Zas.yo.nodo.platicar(try await Zas.yo.canal(e), pend.map { Recado(x: $0.x, texto: $0.texto ?? "", cuando: Int64($0.cuando.timeIntervalSince1970 * 1000)) }) } catch { Bitacora.pon("mensaje: \(error.localizedDescription)"); Lejos.yo.dejar(id) }
             va.remove(id); if let r = r { pend.forEach { poner(id, $0.x, r == "si" ? 1 : r == "viejo" ? 3 : 2) }; guardar(); if r == "no" { Zas.yo.aviso = "\(p.nombre) no está recibiendo mensajes tuyos" }; intentos[id] = nil; empujar(id) } }
     }
     private func aviso(_ id: String, _ t: String) { if abierta == id, UIApplication.shared.applicationState == .active { Sonidos.llego(); return }; todas[id]?.sinLeer += 1; if UIApplication.shared.applicationState != .active { Zas.yo.notificar(todas[id]?.nombre ?? "", t) } else { Sonidos.llego() } }
@@ -87,15 +90,20 @@ struct Platica: Codable, Identifiable, Equatable { var id: String, nombre: Strin
 }
 
 struct Charlas: View {
-    @EnvironmentObject var z: Zas; @ObservedObject var p: Platicas; @State private var va: String?
+    @EnvironmentObject var z: Zas; @ObservedObject var p: Platicas; @State private var va: String?; @State private var llamar = false
     private var l: [Platica] { p.todas.values.filter { !$0.l.isEmpty }.sorted { $0.l.last!.cuando > $1.l.last!.cuando } }
+    @ObservedObject private var sala = SalaZas.yo
     private var cerca: [Equipo] { let ya = Set(l.map(\.id)); return z.equipos.values.filter { $0.id.count == 16 && !ya.contains($0.id) }.sorted { $0.nombre < $1.nombre } }
     var body: some View {
-        Group { if l.isEmpty && cerca.isEmpty { Vacio(i: "bubble.left.and.bubble.right", t: "Platica sin internet", d: "Con quien esté cerca y tenga Zas abierta, por Wi-Fi o Bluetooth. Aquí van a salir los aparatos que se encuentren.") }
-            else { List { if !l.isEmpty { Section { ForEach(l) { q in fila(q) } } }; if !cerca.isEmpty { Section("Están cerca") { ForEach(cerca) { e in nuevo(e) } } } } } }
+        Group { List { Section { Button { llamar = true } label: { cajon("phone.and.waveform", "Walkie-talkie", sala.activa ? "Abierto. Toca para volver" : "Habla y escribe con los de cerca") }.foregroundStyle(.primary)
+                    NavigationLink { ListaV() } label: { cajon("checklist", "Lista compartida", "Mandado y pendientes entre tus aparatos") } }
+                if l.isEmpty && cerca.isEmpty { Section { Text("Aquí van a salir los aparatos que se encuentren, por Wi-Fi o Bluetooth.").foregroundStyle(.secondary) } }
+                if !l.isEmpty { Section { ForEach(l) { q in fila(q) } } }; if !cerca.isEmpty { Section("Están cerca") { ForEach(cerca) { e in nuevo(e) } } } } }
+        .sheet(isPresented: $llamar) { LlamarV().environmentObject(z).tint(.jamaica) }
         .navigationTitle("Chat").onAppear { ir() }.onChange(of: z.abrirChat) { _ in ir() }
         .background(NavigationLink(isActive: Binding(get: { va != nil }, set: { if !$0 { va = nil } })) { if let i = va { Charla(p: p, id: i) } } label: { EmptyView() }.hidden())
     }
+    private func cajon(_ i: String, _ t: String, _ d: String) -> some View { HStack(spacing: 14) { Image(systemName: i).font(.title2).foregroundStyle(Color.jamaica).frame(width: 34); VStack(alignment: .leading, spacing: 2) { Text(t).font(.body.weight(.medium)); Text(d).font(.subheadline).foregroundStyle(.secondary) } }.padding(.vertical, 3) }
     private func ir() { if let i = z.abrirChat { z.abrirChat = nil; DispatchQueue.main.async { va = i } } }
     private func nuevo(_ e: Equipo) -> some View { Button { p.con(e.id, e.nombre, e.tipo); va = e.id } label: { HStack(spacing: 14) { Circulo(id: e.id, tipo: e.tipo, lado: 46); Text(e.nombre).font(.body.weight(.medium)) } }.foregroundStyle(.primary) }
     private func fila(_ q: Platica) -> some View {
@@ -116,10 +124,11 @@ struct Charla: View {
     private var aqui: Equipo? { z.equipos[String(id.prefix(12))] }
     var body: some View {
         VStack(spacing: 0) {
-            if q.l.isEmpty { Vacio(i: "bubble.left.and.bubble.right", t: "Escríbele a \(q.nombre)", d: "Va cifrado de un aparato al otro. Si se aleja, el mensaje sale solo cuando vuelva a estar cerca.") } else { lista }
+            if q.l.isEmpty { Vacio(i: "bubble.left.and.bubble.right", t: "Escríbele a \(q.nombre)", d: Lejos.yo.puede(id) ? "Va cifrado de un aparato al otro. Si está lejos, el texto le llega cuando agarre internet." : "Va cifrado de un aparato al otro. Si se aleja, el mensaje sale solo cuando vuelva a estar cerca.") } else { lista }
             Divider(); barra
         }
-        .navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .principal) { VStack(spacing: 0) { Text(q.nombre).font(.headline); Text(aqui == nil ? "No está cerca" : aqui!.punto != nil || aqui!.porQr ? "Cerca" : "Por Bluetooth").font(.caption).foregroundStyle(.secondary) } } }
+        .navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .principal) { VStack(spacing: 0) { Text(q.nombre).font(.headline); Text(aqui == nil ? "No está cerca" : aqui!.punto != nil || aqui!.porQr ? "Cerca" : "Por Bluetooth").font(.caption).foregroundStyle(.secondary) } }
+            ToolbarItem(placement: .navigationBarTrailing) { if let e = aqui, e.tipo != "nube" { Button { SalaZas.yo.invitar(e) } label: { Label("Walkie-talkie", systemImage: "phone.and.waveform") } } } }
         .onAppear { p.abierta = id; p.leida(id) }.onDisappear { p.abierta = nil; _ = v.parar(false); v.callar() }.onChange(of: q.l.count) { _ in p.leida(id) }
     }
     private var lista: some View {
@@ -151,7 +160,7 @@ private struct Burbuja: View {
             if let e = estado { Text(e).font(.caption2).foregroundStyle(m.estado > 1 ? .red : .secondary).padding(.horizontal, 6) }
         }.frame(maxWidth: .infinity, alignment: m.mio ? .trailing : .leading).padding(m.mio ? .leading : .trailing, 50)
     }
-    private var estado: String? { if !m.mio { return nil }; switch m.estado { case 0: return m.item != nil || cerca ? "Mandando" : "Sale cuando esté cerca"; case 2: return "No llegó. Toca para mandarlo otra vez"; case 3: return "Tiene una versión vieja de Zas"; default: return ultimo ? "Entregado" : nil } }
+    private var estado: String? { if !m.mio { return nil }; switch m.estado { case 0: return m.item != nil || cerca ? "Mandando" : Lejos.yo.puede(id) ? "Sale cuando haya internet" : "Sale cuando esté cerca"; case 4: return "Le llega cuando tenga internet"; case 2: return "No llegó. Toca para mandarlo otra vez"; case 3: return "Tiene una versión vieja de Zas"; default: return ultimo ? "Entregado" : nil } }
     @ViewBuilder private var dentro: some View {
         if m.voz { HStack(spacing: 10) { Image(systemName: v.tocando == m.x ? "pause.fill" : "play.fill").font(.title3).frame(width: 26); ProgressView(value: v.tocando == m.x ? min(1, v.avance) : 0).tint(m.mio ? .white : .jamaica).frame(width: 130); Text("Voz").font(.caption) }.padding(.horizontal, 14).padding(.vertical, 12).accessibilityLabel("Nota de voz") }
         else if let i = m.item, !i.enOferta { if i.c == "foto" || i.c == "video" { FotoChat(m: m, i: i) } else { HStack(spacing: 10) { Image(systemName: iconoClase(i.c)); VStack(alignment: .leading) { Text(i.corto).lineLimit(2); Text(peso(i.s)).font(.caption).opacity(0.75) } }.padding(.horizontal, 14).padding(.vertical, 10) } }

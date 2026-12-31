@@ -21,6 +21,7 @@ import SwiftUI
 
 struct Raiz: View {
     @EnvironmentObject var z: Zas; @AppStorage("tema") private var tema = 0; @AppStorage("bienvenido") private var bienvenido = false
+    @ObservedObject private var sala = SalaZas.yo; @ObservedObject private var camara = CamaraZas.yo; @ObservedObject private var liberar = Liberar.yo
     var body: some View {
         TabView(selection: $z.pagina) {
             NavigationView { Compartir() }.navigationViewStyle(.stack).tabItem { Label("Compartir", systemImage: "arrow.left.arrow.right") }.tag(0)
@@ -30,8 +31,14 @@ struct Raiz: View {
         }
         .tint(.jamaica)
         .preferredColorScheme(tema == 1 ? .light : tema == 2 ? .dark : nil)
+        .overlay { Recuadro() }
+        .overlay { if sala.viendo { SalaV().environmentObject(z).transition(.move(edge: .bottom)) } }
+        .overlay { if camara.viendo { CamaraV().environmentObject(z).transition(.move(edge: .bottom)) } }
+        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: sala.viendo)
+        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: camara.viendo)
         .overlay(alignment: .top) { Aviso() }
         .overlay { capa }
+        .background(EmptyView().alert(item: $liberar.pide) { p in Alert(title: Text("Ya llegó a \(p.nombre)"), message: Text("¿Borrar de este iPhone lo que mandaste? Es para liberar espacio."), primaryButton: .destructive(Text("Borrar de aquí")) { Liberar.yo.borrar(p.cosas) }, secondaryButton: .cancel(Text("Conservar"))) })
         .overlay { CapaVuelos() }
         .sheet(isPresented: Binding(get: { z.webAbierta && !z.webOculta }, set: { if !$0 && z.webAbierta { z.webOculta = true } })) { SinApp().environmentObject(z).tint(.jamaica) }
         .background(EmptyView().sheet(item: $z.enlaceListo) { EnlaceV(e: $0).environmentObject(z).tint(.jamaica) })
@@ -44,11 +51,12 @@ struct Raiz: View {
     /// La pregunta de AirDrop: una tarjeta al centro, encima de lo que haya.
     @ViewBuilder private var capa: some View {
         ZStack {
-            if z.entrante != nil || z.pedido != nil || z.timbre != nil { Color.black.opacity(0.35).ignoresSafeArea().transition(.opacity) }
+            if z.entrante != nil || z.pedido != nil || z.timbre != nil || z.pideVivo != nil { Color.black.opacity(0.35).ignoresSafeArea().transition(.opacity) }
             if let t = z.timbre { TimbreV(t: t).id(t.id).transition(.scale(scale: 0.86).combined(with: .opacity)) }
             else if let e = z.entrante { Oferta(e: e).id(e.id).transition(.scale(scale: 0.86).combined(with: .opacity)) }
             else if let p = z.pedido { PedidoV(p: p).id(p.id).transition(.scale(scale: 0.86).combined(with: .opacity)) }
-        }.animation(.spring(response: 0.38, dampingFraction: 0.78), value: z.entrante?.id).animation(.spring(response: 0.38, dampingFraction: 0.78), value: z.pedido?.id).animation(.spring(response: 0.38, dampingFraction: 0.78), value: z.timbre?.id)
+            else if let v = z.pideVivo { PideVivoV(p: v).id(v.id).transition(.scale(scale: 0.86).combined(with: .opacity)) }
+        }.animation(.spring(response: 0.38, dampingFraction: 0.78), value: z.entrante?.id).animation(.spring(response: 0.38, dampingFraction: 0.78), value: z.pedido?.id).animation(.spring(response: 0.38, dampingFraction: 0.78), value: z.timbre?.id).animation(.spring(response: 0.38, dampingFraction: 0.78), value: z.pideVivo?.id)
     }
 }
 

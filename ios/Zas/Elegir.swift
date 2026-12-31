@@ -15,12 +15,12 @@ import UniformTypeIdentifiers
     nonisolated static func cache(_ n: String) -> URL { let d = Origen.raiz.appendingPathComponent(UUID().uuidString); try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); return d.appendingPathComponent(n) }
 
     static func fotos(_ f: @escaping ([Fuente]) -> Void) {
-        var c = PHPickerConfiguration(); c.selectionLimit = 100; c.filter = .any(of: [.images, .videos]); c.preferredAssetRepresentationMode = UserDefaults.standard.bool(forKey: "compatible") ? .compatible : .current
+        var c = PHPickerConfiguration(photoLibrary: .shared()); c.selectionLimit = 100; c.filter = .any(of: [.images, .videos]); c.preferredAssetRepresentationMode = UserDefaults.standard.bool(forKey: "compatible") ? .compatible : .current
         let v = PHPickerViewController(configuration: c), d = Fotos(f); guarda = d; v.delegate = d; mostrar(v)
     }
     @MainActor private final class Fotos: NSObject, PHPickerViewControllerDelegate { let f: ([Fuente]) -> Void; init(_ f: @escaping ([Fuente]) -> Void) { self.f = f }
         func picker(_ p: PHPickerViewController, didFinishPicking r: [PHPickerResult]) { p.dismiss(animated: true); guard !r.isEmpty else { return }; if r.count > 3 { Zas.yo.aviso = "Preparando \(r.count) elementos…" }
-            Task { var l: [Fuente] = []; for x in r { if let q = await Fotos.traer(x.itemProvider) { l.append(q) } }; if l.isEmpty { Zas.yo.aviso = "No se pudo leer" }; f(l) } }
+            Task { var l: [Fuente] = []; for x in r { if let q = await Fotos.traer(x.itemProvider) { l.append(q); if let id = x.assetIdentifier, let u = q.url { Liberar.yo.anotar(u, id) } } }; if l.isEmpty { Zas.yo.aviso = "No se pudo leer" }; f(l) } }
         static func traer(_ p: NSItemProvider) async -> Fuente? {
             let video = p.hasItemConformingToTypeIdentifier(UTType.movie.identifier); let t = p.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: video ? .movie : .image) == true } ?? (video ? UTType.movie : .image).identifier
             return await withCheckedContinuation { k in p.loadFileRepresentation(forTypeIdentifier: t) { u, _ in

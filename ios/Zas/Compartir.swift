@@ -12,7 +12,7 @@ struct Compartir: View {
             if z.webAbierta && z.webOculta { tarjeta(z.web.album?.nombre ?? "Sin app", z.web.album != nil ? "Álbum abierto, \(z.aportes) recibidas" : "La página sigue abierta", "photo.on.rectangle.angled", "Cerrar") { z.cerrarWeb() }.onTapGesture { z.webOculta = false } }
             fugaces; TarjetaMudanza(m: Mudanza.yo)
             ForEach(z.recuerdos.espera) { p in tarjeta("Para \(p.nombre), cuando aparezca", resumen(p.cosas.map(\.item)), "clock", "Quitar") { z.yaNoEsperar(p) } }
-            ForEach(enCurso) { Curso(t: $0) }
+            ForEach(enCurso.filter { $0.id != z.enRecuadro?.id }) { Curso(t: $0) }
             if z.bandeja.isEmpty { VStack(alignment: .leading, spacing: 14) { Text("¿Qué quieres mandar?").font(.title3.weight(.semibold)); Opciones(para: nil, album: { hoja = .album }) } }
         }.padding(20).frame(maxWidth: 700).frame(maxWidth: .infinity).animation(.spring(response: 0.42, dampingFraction: 0.82), value: z.bandeja.count) }
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
@@ -48,7 +48,7 @@ struct Compartir: View {
         let l = z.bandeja.map(\.item), b = l.reduce(0) { $0 + $1.s }
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top) { VStack(alignment: .leading, spacing: 2) { Text(resumen(l)).font(.headline).lineLimit(2); Text((b > 0 ? peso(b) + ". " : "") + (z.varios != nil ? "Marca a quiénes" : "Toca a quién se lo mandas")).font(.subheadline).foregroundStyle(.secondary) }; Spacer()
-                Button { z.bandeja = []; z.borra = 0; z.varios = nil } label: { Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.hierarchical).foregroundStyle(.secondary) }.accessibilityLabel("Quitar todo") }
+                Button { z.bandeja = []; z.borra = 0; z.varios = nil; z.ligeras = false; z.liberar = false } label: { Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.hierarchical).foregroundStyle(.secondary) }.accessibilityLabel("Quitar todo") }
             ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 10) { ForEach(z.bandeja.prefix(40)) { f in
                 Button { z.bandeja.removeAll { $0.id == f.id } } label: { Mini(f: f).frame(width: 72, height: 72).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous)).overlay(alignment: .topTrailing) { Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.55)).padding(4) } }.buttonStyle(Hundir()).accessibilityLabel("Quitar \(f.item.corto)") } } }.anota { Vuelos.yo.bandeja = CGPoint(x: $0.x * 0.45, y: $0.y) }
             if let v = z.varios { HStack(spacing: 10) { Button("Cancelar") { z.varios = nil }.buttonStyle(Lleno(suave: true)); Button(v.isEmpty ? "Marca a quiénes" : v.count == 1 ? "Mandar a 1" : "Mandar a los \(v.count)") { z.enviarAVarios() }.buttonStyle(Lleno()).disabled(v.isEmpty).opacity(v.isEmpty ? 0.5 : 1) } } else { modos; HStack(spacing: 10) { Menu { OpcionesMenu() } label: { Text("Agregar").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50).background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 15, style: .continuous)) }.foregroundStyle(.primary); Button("Enlace") { hoja = .enlazar }.buttonStyle(Lleno(suave: true)); Button("Sin app") { z.abrirWeb() }.buttonStyle(Lleno(suave: true)) } }
@@ -56,10 +56,12 @@ struct Compartir: View {
     }
 
     /// Dos cosas que se le pueden pedir al envío.
-    private var modos: some View { HStack(spacing: 8) {
+    private var modos: some View { ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) {
         if z.equipos.count > 1 { Button { withAnimation(.spring()) { z.varios = [] } } label: { Label("A varios", systemImage: "person.3") }.buttonStyle(Pastilla(puesta: false)) }
         if z.bandeja.allSatisfy({ ["foto", "video", "texto", "enlace"].contains($0.item.c) }) { Button { hoja = .borra } label: { Label(z.borra > 0 ? "Se ve \(tiempo(z.borra)) y se borra" : "Que se borre solo", systemImage: "timer") }.buttonStyle(Pastilla(puesta: z.borra > 0)) }
-    } }
+        if z.bandeja.contains(where: { $0.item.c == "foto" }) { Button { z.ligeras.toggle(); UISelectionFeedbackGenerator().selectionChanged() } label: { Label("Fotos ligeras", systemImage: "hare") }.buttonStyle(Pastilla(puesta: z.ligeras)) }
+        if z.borra == 0 && z.bandeja.contains(where: { $0.url != nil }) { Button { z.liberar.toggle(); UISelectionFeedbackGenerator().selectionChanged() } label: { Label("Borrar de aquí al llegar", systemImage: "trash") }.buttonStyle(Pastilla(puesta: z.liberar)) }
+    } } }
     private func tocar(_ e: Equipo) { if let v = z.varios { z.varios = v.contains(e.clave) ? v.subtracting([e.clave]) : v.union([e.clave]); UISelectionFeedbackGenerator().selectionChanged() } else if z.bandeja.isEmpty { para = e } else { z.enviar(e, z.bandeja, Modo(borra: z.borra)) } }
     private func uno(_ e: Equipo, _ lado: CGFloat) -> some View { Persona_(e: e, lado: lado) { tocar(e) } detalle: { detalle = e } ubicar: { busca = e }.transition(.scale.combined(with: .opacity)) }
     @ViewBuilder private var personas: some View {
@@ -90,7 +92,7 @@ private struct Persona_: View {
             Text(e.nombre).font(.footnote.weight(.medium)).lineLimit(2).multilineTextAlignment(.center).foregroundStyle(.primary)
             Text(texto(t)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
         }.frame(maxWidth: .infinity) }.buttonStyle(Hundir())
-        .contextMenu { if e.id.count == 16 { Button { z.irAlChat(e) } label: { Label("Platicar", systemImage: "bubble.left.and.bubble.right") } }; if e.tipo != "nube" { Button { ubicar() } label: { Label("Ubicar", systemImage: "location.circle") } }; Button { detalle() } label: { Label("Opciones", systemImage: "slider.horizontal.3") }; Button { z.confianza[e.id] = z.confianza[e.id] == nil ? e.nombre : nil } label: { Label(z.confianza[e.id] == nil ? "De confianza" : "Quitar de confianza", systemImage: "checkmark.seal") } }
+        .contextMenu { if e.id.count == 16 { Button { z.irAlChat(e) } label: { Label("Platicar", systemImage: "bubble.left.and.bubble.right") } }; if e.tipo != "nube" { Button { ubicar() } label: { Label("Ubicar", systemImage: "location.circle") } }; if e.id.count == 16 && e.tipo != "nube" { Button { SalaZas.yo.invitar(e) } label: { Label("Walkie-talkie", systemImage: "phone.and.waveform") }; Button { CamaraZas.yo.pedir(e) } label: { Label("Ver su cámara", systemImage: "camera") } }; Button { detalle() } label: { Label("Opciones", systemImage: "slider.horizontal.3") }; Button { z.confianza[e.id] = z.confianza[e.id] == nil ? e.nombre : nil } label: { Label(z.confianza[e.id] == nil ? "De confianza" : "Quitar de confianza", systemImage: "checkmark.seal") } }
     }
     private func texto(_ t: Traspaso?) -> String { if t?.pausado == true { return "En pausa" }; switch t?.estado { case nil: return e.tipo == "nube" ? "Tu nube" : e.punto != nil || e.porQr ? "Cerca" : "Bluetooth"; case .conectando: return "Conectando"; case .esperando: return "Esperando"; case .pasando: return "\(Int((t?.fraccion ?? 0) * 100)) %"; case .listo: return "Enviado"; default: return "No pasó" } }
 }
@@ -124,14 +126,18 @@ struct Opcion: Identifiable { let id: String, icono: String, color: Color, hacer
     .init(id: "Copiado", icono: "doc.on.clipboard", color: Color(0x7447D1)) { Elegir.copiado($0) },
     .init(id: "Ubicación", icono: "location", color: Color(0x4F9A14)) { Elegir.lugar($0) },
     .init(id: "Wi-Fi", icono: "wifi", color: Color(0x00897B)) { Elegir.wifi($0) },
+    .init(id: "Escanear", icono: "doc.viewfinder", color: Color(0x8A5A2B)) { Escaner.abrir($0) },
 ]
 struct Opciones: View {
     @EnvironmentObject var z: Zas; let para: Equipo?; var album: (() -> Void)? = nil; var cerrar: () -> Void = {}
     var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+        LoUltimo { l in let e = para; cerrar(); if e == nil { poner(l, e) } else { despues { poner(l, e) } } }
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 74, maximum: 110), spacing: 10, alignment: .top)], spacing: 18) {
             ForEach(opciones) { o in boton(o.id, o.icono, o.color) { let e = para; cerrar(); DispatchQueue.main.asyncAfter(deadline: .now() + (e == nil ? 0 : 0.55)) { o.hacer { l in poner(l, e) } } } }
             if let a = album { boton("Álbum", "photo.on.rectangle.angled", Color(0xDB2777)) { a() } }
             if para == nil { boton("Sin app", "qrcode", Color(0x1F2937)) { z.abrirWeb() } }
+        }
         }
     }
     private func boton(_ t: String, _ i: String, _ c: Color, _ f: @escaping () -> Void) -> some View { Button(action: f) { VStack(spacing: 7) { Image(systemName: i).font(.system(size: 25, weight: .medium)).foregroundStyle(.white).frame(width: 62, height: 62).background(c.gradiente, in: RoundedRectangle(cornerRadius: 15, style: .continuous)); Text(t).font(.caption).foregroundStyle(.primary) }.frame(maxWidth: .infinity) }.buttonStyle(Hundir()) }

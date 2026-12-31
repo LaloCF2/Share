@@ -329,10 +329,11 @@ private fun mandarCuadro(i: ImageProxy) {
 // ---------------------------------------------------------------- ver qué trae un zip
 
 /** Las carpetas y archivos del zip, para bajar solo lo que se quiera. Devuelve lo que NO se quiere. */
-@Composable fun VerZip(e: Entrante, i: Int, sin: Set<Int>?, listo: (Set<Int>?) -> Unit) = Base({ listo(sin) }) {
+/** [quiere] y lo que devuelve [listo] son los renglones del zip que SÍ se van a bajar; null es todo. */
+@Composable fun VerZip(e: Entrante, i: Int, quiere: Set<Int>?, listo: (Set<Int>?) -> Unit) = Base({ listo(quiere) }) {
     val cs = MaterialTheme.colorScheme; var l by remember { mutableStateOf<List<Pair<String, Long>>?>(null) }; var fallo by remember { mutableStateOf(false) }
-    var no by remember { mutableStateOf(sin ?: emptySet()) }; var dentro by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { Zas.fondo.execute { val x = try { e.contenido(i) } catch (_: Exception) { null }; Zas.principal.post { l = x; fallo = x == null } } }
+    var no by remember { mutableStateOf(emptySet<Int>()) }; var dentro by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { Zas.fondo.execute { val x = try { e.contenido(i) } catch (_: Exception) { null }; Zas.principal.post { l = x; fallo = x == null; if (x != null && quiere != null) no = x.indices.toSet() - quiere } } }
     Text("Qué trae", style = MaterialTheme.typography.headlineSmall)
     Text(e.traspaso.items[i].n, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     val x = l
@@ -357,5 +358,5 @@ private fun mandarCuadro(i: ImageProxy) {
         val quedan = x.indices.filter { it !in no }
         Text(if (no.isEmpty()) "Todo, ${peso(x.sumOf { it.second })} ya descomprimido" else "${quedan.size} de ${x.size}, ${peso(quedan.sumOf { x[it].second })} ya descomprimido", Modifier.padding(vertical = 10.dp), color = cs.onSurfaceVariant)
     }
-    Grande(if (x != null && x.indices.all { it in no }) "Marca al menos una" else "Listo", Modifier.fillMaxWidth(), activo = x == null || x.indices.any { it !in no }) { listo(no.takeIf { it.isNotEmpty() }) }
+    Grande(if (x != null && x.indices.all { it in no }) "Marca al menos una" else "Listo", Modifier.fillMaxWidth(), activo = x == null || x.indices.any { it !in no }) { listo(if (x == null) quiere else if (no.isEmpty()) null else x.indices.toSet() - no) }
 }
