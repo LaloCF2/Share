@@ -44,6 +44,7 @@ object Compa {
     @JvmStatic fun main(a: Array<String>) {
         val dir = File(if (a.getOrNull(0) == "recibir") a[1] else System.getProperty("java.io.tmpdir") + "/zas-compa"); dir.mkdirs()
         val fin = CountDownLatch(1); var bien = false; val compartida = System.getenv("ZAS_CARPETA")?.let { Carpeta(File(it)) }
+        val lista by lazy { val f = File(dir, "lista.json"); var l: Lista? = null; l = Lista(f) { println("LISTA ${l?.todo()?.joinToString("|") { it.t }}") }; l!! }
         val llave = System.getenv("ZAS_LLAVE")?.let(::File)?.let { f -> if (f.exists()) Llave.desde(f.readText()) else Llave.nueva().also { f.writeText(it.guardar()) } } ?: Llave.nueva()
         val n = Nodo(llave, { System.getenv("ZAS_NOMBRE") ?: "Compu de prueba" }, "pc", DestinoCarpeta(dir), object : Oyente {
             override fun decidir(id: String) = true
@@ -53,6 +54,9 @@ object Compa {
             override fun callo(t: Timbre) = println("CALLO")
             override fun recados(p: Persona, l: List<Recado>): Boolean { l.forEach { println("CHAT ${p.nombre}: ${it.texto}") }; return true }
             override fun carpeta(p: Persona) = compartida
+            override fun lista(p: Persona) = lista
+            override fun pidenVivo(p: Persona, pide: Map<String, Any?>): Boolean { println("VIVO ${pide["q"]} de ${p.nombre}"); return pide["q"] == "sala" }
+            override fun enVivo(v: Vivo, pide: Map<String, Any?>) { val s = Sala(System.getenv("ZAS_NOMBRE") ?: "Compu de prueba", false); s.alDice = { de, t -> println("DICE $de: $t") }; s.sumar(v) }
             override fun traspaso(t: Traspaso) {
                 println("${if (t.envia) "ENVIO" else "RECIBO"} ${t.estado} ${t.con.nombre}: ${resumen(t.items)} ${t.hecho}/${t.total} pin=${t.pin} ${t.error ?: ""} ${t.items.mapNotNull { it.v }.joinToString("|").take(300)}")
                 if (t.envia && !t.estado.vivo) { bien = t.estado == Estado.LISTO; println("${peso(t.total * 1000 / maxOf(1, t.fin - t.inicio))}/s"); fin.countDown() }

@@ -159,7 +159,28 @@ def dar():
     toca('Ajustes'); baja('Pasarle Zas a alguien'); time.sleep(2); foto('pasar-zas'); u = next((x.info['text'] for x in d(textStartsWith='http://')), ''); B = f"http://127.0.0.1:49900/{u.rsplit('/', 1)[-1]}/"; pg = urllib.request.urlopen(B, timeout=8).read().decode(); open('/tmp/z.apk', 'wb').write(urllib.request.urlopen(B + 'Zas.apk', timeout=40).read()); ver('le pasa la app a otro', 'Bajar Zas' in pg and md5('/tmp/z.apk') == md5('app/build/outputs/apk/release/app-release.apk')); d.swipe_ext('up', .8); toca('Cerrar')
 def mudanza():
     limpia(); toca('Ajustes'); baja('Cambiar de teléfono'); time.sleep(1.5); toca('Compu de prueba'); time.sleep(.5); foto('mudanza'); toca('Empezar'); time.sleep(1); ver('termina la mudanza', d(text='Ya pasó todo').wait(timeout=60)); foto('mudanza-lista'); ver('pasaron las fotos', len([x for x in os.listdir('/tmp/recibe') if x.endswith('.png')]) >= 3, os.listdir('/tmp/recibe')); toca('Listo')
-for f in (chat, antes, fugaz, huella, varios, dar, mudanza, carpeta): parte(f)
+# ---- Lo de la 0.5.0
+def recuadro():
+    adb(f'appops set {PK} SYSTEM_ALERT_WINDOW allow'); d.press('home'); time.sleep(1.5)
+    adb(f"am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://lalocf-ports.xubi.org/recuadro' -n {PK}/.Recuadro")
+    ver('al compartir sale el recuadro con el aparato enlazado', d(textStartsWith='Mandar ').wait(timeout=12) and d(text='Compu de prueba').wait(timeout=15)); foto('recuadro-elegir')
+    d(text='Compu de prueba').click(); time.sleep(4); ver('manda desde el recuadro', 'xubi.org/recuadro' in open('/tmp/compa.txt').read(), sh('tail -3 /tmp/compa.txt')); foto('recuadro-enviado')
+    d.press('home'); time.sleep(2); adb('rm -f /sdcard/Download/Zas/pesado*'); d.jsonrpc.setConfigurator({'waitForIdleTimeout': 50})
+    p = java('mandar', '127.0.0.1:49900', '/tmp/envia/pesado.bin', llave='/tmp/llave-compu', nombre='Compu de prueba')
+    ver('el recuadro sale solo al recibir', d(text='Salir').wait(timeout=25)); foto('recuadro-recibe')
+    if d(text='Salir').exists: d(text='Salir').click(); ver('salir lo esconde', d(text='Salir').wait_gone(timeout=5)); foto('recuadro-salio')
+    o, _ = p.communicate(timeout=180); d.jsonrpc.setConfigurator({'waitForIdleTimeout': 10000}); ver('sigue pasando después de salir', p.returncode == 0, o[-300:]); adb('rm -f /sdcard/Download/Zas/pesado*')
+def lista():
+    toca('Chat'); toca('Lista compartida'); time.sleep(1); d(className='android.widget.EditText').set_text('Tortillas'); time.sleep(.5); d(description='Agregar').click(); time.sleep(6); foto('lista')
+    ver('la lista llega al otro', 'LISTA' in open('/tmp/compa.txt').read() and 'Tortillas' in open('/tmp/compa.txt').read(), sh('tail -5 /tmp/compa.txt'))
+def walkie():
+    toca('Chat'); toca('Walkie-talkie'); time.sleep(1); foto('llamar'); toca('Compu de prueba'); ver('entra a la sala', d(textStartsWith='Con Compu').wait(timeout=15))
+    d(className='android.widget.EditText').set_text('probando la sala'); time.sleep(.5); d(description='Mandar').click(); time.sleep(3); foto('sala')
+    ver('lo escrito en la sala llega', 'probando la sala' in open('/tmp/compa.txt').read(), sh('tail -5 /tmp/compa.txt'))
+    b = d(description='Mantén apretado para hablar')
+    if b.exists: b.long_click(1.5); time.sleep(1)
+    toca('Salir')
+for f in (chat, antes, fugaz, huella, varios, dar, mudanza, carpeta, recuadro, lista, walkie): parte(f)
 adb('cmd uimode night yes'); toca('Chat'); time.sleep(1); foto('oscuro-chat'); toca('Historial'); time.sleep(1); foto('oscuro-historial'); toca('Compartir'); foto('oscuro'); toca('Compu de prueba'); time.sleep(1); foto('oscuro-elegir'); d.press('back'); toca('Ajustes'); foto('oscuro-ajustes'); toca('Compartir')
 adb('wm size 1600x2560'); adb('wm density 240'); time.sleep(3); adb('settings put system accelerometer_rotation 0'); adb('settings put system user_rotation 1'); time.sleep(3); foto('tablet'); adb('wm size reset'); adb('wm density reset')
 r = sh("adb logcat -d -b crash"); ver('sin cierres', PK not in r, r[-1500:]); compa.kill()
