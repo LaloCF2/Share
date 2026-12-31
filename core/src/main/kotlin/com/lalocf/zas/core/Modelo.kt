@@ -28,7 +28,11 @@ data class Item(val n: String, val s: Long, val m: String, val d: Long, val c: S
 }
 
 /** Algo listo para mandarse. */
-interface Fuente { val item: Item; fun abrir(desde: Long): InputStream }
+interface Fuente {
+    val item: Item; fun abrir(desde: Long): InputStream
+    /** Para mirar adentro de un zip sin leerlo completo. null si no se puede saltar de un lado a otro. */
+    fun canal(): java.nio.channels.FileChannel? = null
+}
 class FuenteTexto(override val item: Item) : Fuente { override fun abrir(desde: Long) = ByteArray(0).inputStream() }
 
 /** Dónde caen las cosas recibidas. Recuerda lo que quedó a medias para poder continuar. */
@@ -53,8 +57,11 @@ class Modo(val borra: Int = 0, val chat: Boolean = false, val mudanza: String? =
 /** Un mensaje de la plática. */
 class Recado(val x: String, val texto: String, val cuando: Long)
 
-class Traspaso(val x: String, val envia: Boolean, @Volatile var con: Persona, val items: List<Item>, val mini: String? = null, val modo: Modo = Modo()) {
-    val total = items.sumOf { it.s }
+class Traspaso(val x: String, val envia: Boolean, @Volatile var con: Persona, items: List<Item>, val mini: String? = null, val modo: Modo = Modo()) {
+    @Volatile var items = items; private set
+    @Volatile var total = items.sumOf { it.s }; private set
+    /** Antes de que empiece a pasar, lo ofrecido puede cambiar: fotos más ligeras o un zip recortado. */
+    internal fun cambiar(l: List<Item>) { items = l; total = l.sumOf { it.s } }
     @Volatile var hecho = 0L
     @Volatile var actual = 0
     @Volatile var estado = Estado.CONECTANDO

@@ -10,6 +10,7 @@ import java.util.concurrent.CountDownLatch
 class FuenteArchivo(val f: File, clase: String = "archivo", nombre: String = f.name, mime: String = "application/octet-stream") : Fuente {
     override val item = Item(nombre, f.length(), mime, f.lastModified(), clase)
     override fun abrir(desde: Long): InputStream = f.inputStream().also { it.channel.position(desde) }
+    override fun canal() = f.inputStream().channel
 }
 
 class DestinoCarpeta(val dir: File) : Destino {

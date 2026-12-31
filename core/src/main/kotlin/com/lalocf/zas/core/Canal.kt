@@ -106,6 +106,8 @@ class Canal private constructor(
     /** [b] trae libre el lugar 0 (ahí va el tipo) y el contenido desde el 1. */
     @Synchronized fun mandar(tipo: Char, b: ByteArray, n: Int) {
         if (cerrado) throw IOException("cerrado")
+        // Por Bluetooth, lo que se pueda apretar (texto, XML, JSON) viaja apretado y pesa mucho menos
+        if (tipo == 'D' && version >= 5 && socket is Tubo && n >= 512) Aprieta.apretar(b, 1, n)?.let { z -> val x = ByteArray(z.size + 1); z.copyInto(x, 1); mandar('Z', x, z.size); return }
         b[0] = tipo.code.toByte(); val largo = n + 1 + 16
         if (bufEnv.size < largo + 4) bufEnv = ByteArray(largo + 4)
         cEnv.init(Cipher.ENCRYPT_MODE, llaveEnv, iv(nEnv++)); cEnv.doFinal(b, 0, n + 1, bufEnv, 4)
@@ -124,6 +126,10 @@ class Canal private constructor(
         entra.readFully(bufRec, 0, largo)
         cRec.init(Cipher.DECRYPT_MODE, llaveRec, iv(nRec++))
         val n = try { cRec.doFinal(bufRec, 0, largo, claro, 0) } catch (e: java.security.GeneralSecurityException) { throw IOException("registro alterado") }
+        if (n > 0 && claro[0] == 'Z'.code.toByte()) {
+            val s = Aprieta.soltar(claro, 1, n - 1, BLOQUE); if (claro.size < s.size + 1) claro = ByteArray(s.size + 1)
+            claro[0] = 'D'.code.toByte(); s.copyInto(claro, 1); return s.size
+        }
         return n - 1
     }
     val tipo get() = claro[0].toInt().toChar()

@@ -217,5 +217,6 @@ fun main() {
         // Pasarle la app a otro
         val ak = a.n.web.abrir(); a.n.web.app = FuenteArchivo(ex, "app", "Zas.apk", "application/vnd.android.package-archive"); ver("dar la app: página y descarga", pide("/$ak").let { it.first == 200 && String(it.second).contains("Bajar Zas, 262 KB") && String(it.second).contains("Ana te pasa") } && pide("/$ak/Zas.apk").let { it.second.contentEquals(ex.readBytes()) && it.third.contentType.contains("android") } && a.n.web.enlace("1.2.3.4").endsWith("#app")); a.n.web.cerrar(); ver("dar la app: al cerrar se acaba", pide("/$ak/Zas.apk").first == 404)
     }
+    nuevas(base)
     println(if (mal == 0) "TODO BIEN" else "$mal FALLAS"); base.deleteRecursively(); System.exit(if (mal == 0) 0 else 1)
 }

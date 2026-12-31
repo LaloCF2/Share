@@ -30,6 +30,46 @@ object Zip {
         val fin = van; pon(num(0x06054b50L to 4, 0L to 4, p.size.toLong() to 2, p.size.toLong() to 2, fin - ini to 4, ini to 4, 0L to 2)); o.flush()
     }
 
+    /** Una cosa de adentro de un zip: lo necesario para copiarla tal cual a otro. */
+    class Entrada(val nombre: ByteArray, val comprimido: Long, val tam: Long, val metodo: Int, val crc: Long, val en: Long, val banderas: Int, val hora: Int, val dia: Int) {
+        val texto get() = String(nombre, Charsets.UTF_8)
+    }
+    private fun lee(c: java.nio.channels.FileChannel, en: Long, k: Int) = java.nio.ByteBuffer.allocate(k).order(java.nio.ByteOrder.LITTLE_ENDIAN).also { b -> var p = en; while (b.hasRemaining()) { val r = c.read(b, p); if (r < 0) break; p += r }; b.flip() }
+
+    /** El índice completo, o vacío si no se entiende o es de los de más de 4 GB. */
+    fun entradas(c: java.nio.channels.FileChannel, tope: Int = 6000): List<Entrada> = try {
+        val t = c.size(); val n = minOf(t, 65_557L).toInt(); val cola = lee(c, t - n, n); var i = n - 22; while (i >= 0 && cola.getInt(i) != 0x06054b50) i--
+        val cuantas = if (i < 0) 0 else cola.getShort(i + 10).toInt() and 0xFFFF
+        val inicio = if (i < 0) 0L else cola.getInt(i + 16).toLong() and 0xFFFFFFFFL
+        if (i < 0 || cuantas == 0xFFFF || inicio == 0xFFFFFFFFL || cuantas > tope) emptyList() else {
+            val largo = (cola.getInt(i + 12).toLong() and 0xFFFFFFFFL).coerceAtMost(8_000_000L).toInt(); val b = lee(c, inicio, largo); val r = ArrayList<Entrada>(cuantas); var p = 0
+            fun u2(o: Int) = b.getShort(o).toInt() and 0xFFFF
+            fun u4(o: Int) = b.getInt(o).toLong() and 0xFFFFFFFFL
+            while (p + 46 <= b.limit() && r.size < cuantas && b.getInt(p) == 0x02014b50) {
+                val a = u2(p + 28); if (p + 46 + a > b.limit()) break
+                r.add(Entrada(b.array().copyOfRange(p + 46, p + 46 + a), u4(p + 20), u4(p + 24), u2(p + 10), u4(p + 16), u4(p + 42), u2(p + 8), u2(p + 12), u2(p + 14))); p += 46 + a + u2(p + 30) + u2(p + 32)
+            }
+            if (r.size == cuantas) r else emptyList()
+        }
+    } catch (_: Exception) { emptyList() }
+
+    /** Un zip nuevo solo con [quedan]. Los datos se copian como están: no se vuelve a comprimir nada. */
+    fun recortar(c: java.nio.channels.FileChannel, quedan: List<Entrada>, o: OutputStream) {
+        var van = 0L; fun pon(b: ByteArray, n: Int = b.size) { o.write(b, 0, n); van += n }
+        fun num(vararg p: Pair<Long, Int>): ByteArray { val r = ByteArray(p.sumOf { it.second }); var i = 0; for ((v, n) in p) for (k in 0 until n) r[i++] = (v ushr (8 * k)).toByte(); return r }
+        val nuevas = ArrayList<Pair<Entrada, Long>>(); val trozo = ByteArray(Canal.BLOQUE)
+        for (e in quedan) {
+            val cab = lee(c, e.en, 30); if (cab.limit() < 30 || cab.getInt(0) != 0x04034b50) throw IOException("el zip está dañado")
+            var p = e.en + 30 + (cab.getShort(26).toInt() and 0xFFFF) + (cab.getShort(28).toInt() and 0xFFFF); var queda = e.comprimido
+            nuevas.add(e to van); val f = (e.banderas and 8.inv()).toLong()
+            pon(num(0x04034b50L to 4, 20L to 2, f to 2, e.metodo.toLong() to 2, e.hora.toLong() to 2, e.dia.toLong() to 2, e.crc to 4, e.comprimido to 4, e.tam to 4, e.nombre.size.toLong() to 2, 0L to 2)); pon(e.nombre)
+            while (queda > 0) { val b = java.nio.ByteBuffer.wrap(trozo, 0, minOf(queda, trozo.size.toLong()).toInt()); val k = c.read(b, p); if (k <= 0) throw IOException("el zip cambió"); pon(trozo, k); p += k; queda -= k }
+        }
+        val ini = van
+        for ((e, en) in nuevas) { val f = (e.banderas and 8.inv()).toLong(); pon(num(0x02014b50L to 4, 20L to 2, 20L to 2, f to 2, e.metodo.toLong() to 2, e.hora.toLong() to 2, e.dia.toLong() to 2, e.crc to 4, e.comprimido to 4, e.tam to 4, e.nombre.size.toLong() to 2, 0L to 2, 0L to 2, 0L to 2, 0L to 2, 0L to 4, en to 4)); pon(e.nombre) }
+        val fin = van; pon(num(0x06054b50L to 4, 0L to 4, nuevas.size.toLong() to 2, nuevas.size.toLong() to 2, fin - ini to 4, ini to 4, 0L to 2)); o.flush()
+    }
+
     /** Los nombres de adentro de un zip, leyendo solo el índice del final. */
     fun indice(c: java.nio.channels.FileChannel, tope: Int = 4000): List<String> = try {
         val t = c.size(); val n = minOf(t, 65_557L).toInt()
