@@ -87,6 +87,8 @@ import com.lalocf.zas.core.*
 
 @Composable private fun ColumnScope.Avance(a: Recuadro) {
     val cs = MaterialTheme.colorScheme; val c = LocalContext.current
+    // El envío cambia por dentro sin avisarle a Compose: sin esto el avance se queda congelado
+    @Suppress("UNUSED_EXPRESSION") Zas.pulso
     val l = a.traspasos(); SideEffect { if (a.viendo) a.vistos.addAll(l) }
     val vivos = l.filter { it.estado.vivo }
     val espera = a.destino != null && l.isEmpty() && Zas.espera.any { it.id.take(12) == a.destino && !it.va }

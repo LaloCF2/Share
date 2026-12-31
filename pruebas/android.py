@@ -165,9 +165,12 @@ def recuadro():
     adb(f"am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'https://lalocf-ports.xubi.org/recuadro' -n {PK}/.Recuadro")
     ver('al compartir sale el recuadro con el aparato enlazado', d(textStartsWith='Mandar ').wait(timeout=12) and d(text='Compu de prueba').wait(timeout=15)); foto('recuadro-elegir')
     d(text='Compu de prueba').click(); time.sleep(4); ver('manda desde el recuadro', 'xubi.org/recuadro' in open('/tmp/compa.txt').read(), sh('tail -3 /tmp/compa.txt')); foto('recuadro-enviado')
+    ver('el recuadro se entera de que llegó y se quita solo', d(textStartsWith='Conectando').wait_gone(timeout=8) and d(text='Salir').wait_gone(timeout=8))
     d.press('home'); time.sleep(2); adb('rm -f /sdcard/Download/Zas/pesado*'); d.jsonrpc.setConfigurator({'waitForIdleTimeout': 50})
     p = java('mandar', '127.0.0.1:49900', '/tmp/envia/pesado.bin', llave='/tmp/llave-compu', nombre='Compu de prueba')
     ver('el recuadro sale solo al recibir', d(text='Salir').wait(timeout=25)); foto('recuadro-recibe')
+    def cuanto(): e = d(textContains=' GB'); return e.get_text() if e.exists else None
+    antes = cuanto(); time.sleep(5); despues = cuanto(); ver('el avance del recuadro se mueve', bool(antes) and antes != despues, f'{antes} / {despues}')
     if d(text='Salir').exists: d(text='Salir').click(); ver('salir lo esconde', d(text='Salir').wait_gone(timeout=5)); foto('recuadro-salio')
     o, _ = p.communicate(timeout=180); d.jsonrpc.setConfigurator({'waitForIdleTimeout': 10000}); ver('sigue pasando después de salir', p.returncode == 0, o[-300:]); adb('rm -f /sdcard/Download/Zas/pesado*')
 def lista():
