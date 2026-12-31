@@ -19,25 +19,32 @@ extension Destino {
 /// Una oferta que espera respuesta de la persona.
 final class Entrante: Identifiable, @unchecked Sendable {
     let id = UUID(), traspaso: Traspaso; private let una = UnaVez(); private var sigue: CheckedContinuation<Bool, Never>?; private let l = NSLock(); private var ya: Bool?
-    private let canal: Canal?; private(set) var omitidos: Set<Int> = []; private(set) var aparte = false; private(set) var hasta = Date().addingTimeInterval(170)
+    private let canal: Canal?; private(set) var omitidos: Set<Int> = []; private(set) var aparte = false; private(set) var recortes: [Int: Set<Int>] = [:]; private(set) var hasta = Date().addingTimeInterval(170)
     private var ultima: Task<Data?, Never>?, vista: CheckedContinuation<Data?, Never>?, roto = false
     init(_ t: Traspaso, _ c: Canal? = nil) { traspaso = t; canal = c }
     var pendiente: Bool { l.lock(); defer { l.unlock() }; return ya == nil }
-    /// [omitir]: los que no se quieren. [aparte]: que quede guardado con Face ID.
-    func responder(_ si: Bool, omitir: Set<Int> = [], aparte a: Bool = false) { guard una.va() else { return }; l.lock(); omitidos = omitir; aparte = a; ya = si; let s = sigue; sigue = nil; l.unlock(); s?.resume(returning: si) }
+    /// [omitir]: los que no se quieren. [aparte]: que quede guardado con Face ID. [recortes]: de cada zip, lo de adentro que sí se quiere.
+    func responder(_ si: Bool, omitir: Set<Int> = [], aparte a: Bool = false, recortes r: [Int: Set<Int>] = [:]) { guard una.va() else { return }; l.lock(); omitidos = omitir; aparte = a; recortes = r; ya = si; let s = sigue; sigue = nil; l.unlock(); s?.resume(returning: si) }
 
     /// Se puede mirar antes de aceptar. Las que se borran solas no: se verían sin gastar su tiempo.
     var puedeVer: Bool { (canal?.version ?? 0) >= 4 && traspaso.modo.borra == 0 && traspaso.items.contains { $0.c == "foto" || $0.c == "video" } }
     /// Una foto (o un cuadro del video) de a lo más [lado] puntos.
-    func ver(_ i: Int, _ lado: Int) async -> Data? { await pedir(["t": "mini", "i": i, "l": lado]) }
+    func ver(_ i: Int, _ lado: Int) async -> Data? { puedeVer ? await pedir(["t": "mini", "i": i, "l": lado]) : nil }
     /// Un pedazo del archivo, para ir viendo un video sin bajarlo.
-    func trozo(_ i: Int, _ desde: Int64, _ n: Int) async -> Data? { await pedir(["t": "trozo", "i": i, "a": desde, "n": n]) }
+    func trozo(_ i: Int, _ desde: Int64, _ n: Int) async -> Data? { puedeVer ? await pedir(["t": "trozo", "i": i, "a": desde, "n": n]) : nil }
+
+    func esZip(_ i: Int) -> Bool { (canal?.version ?? 0) >= 5 && traspaso.modo.borra == 0 && traspaso.items.indices.contains(i) && !traspaso.items[i].enOferta && traspaso.items[i].n.lowercased().hasSuffix(".zip") }
+    /// Lo que trae un zip: nombre y peso de cada cosa, en el orden del zip. nil si no se pudo saber.
+    func contenido(_ i: Int) async -> [(String, Int64)]? {
+        guard esZip(i), let d = await pedir(["t": "zip", "i": i]), let o = objeto(d) else { return nil }
+        return (o["l"] as? [Obj] ?? []).map { ($0.s("n") ?? "", $0.n("s")) }
+    }
     /// Se pide de a una: las respuestas llegan en el mismo orden.
     private func pedir(_ o: Obj) async -> Data? {
         l.lock(); let antes = ultima; let t = Task { () -> Data? in _ = await antes?.value; return await self.uno(o) }; ultima = t; l.unlock(); return await t.value
     }
     private func uno(_ o: Obj) async -> Data? {
-        guard puedeVer, let c = canal else { return nil }
+        guard let c = canal, c.version >= 4 else { return nil }
         let d: Data? = await withCheckedContinuation { k in
             l.lock(); if ya != nil || roto { l.unlock(); k.resume(returning: nil); return }; vista = k; cuenta += 1; let n = cuenta; hasta = Date().addingTimeInterval(170); l.unlock()
             Task { do { try await c.mandar(o) } catch { self.llega(nil) }; try? await Task.sleep(nanoseconds: 40_000_000_000); self.vencer(n) }
@@ -81,6 +88,18 @@ final class Llamada: @unchecked Sendable {
     func recados(_ p: Persona, _ l: [Recado]) -> Bool
     /// La carpeta que se comparte con ese aparato, o nil si no se comparte ninguna.
     func carpeta(_ p: Persona) -> Carpeta?
+    /// Como [decidir], pero sabiendo qué viene: un zip grande conviene preguntarlo aunque sea de confianza.
+    func decidir(_ id: String, _ items: [Item]) -> Bool?
+    /// La identidad de quien saludó, para poder escribirle después aunque esté lejos.
+    func llave(_ id: String, _ publica: Data)
+    /// Última oportunidad de cambiar lo que se manda, ya sabiendo por dónde va.
+    func ajustar(_ t: Traspaso, _ via: String, _ fuentes: [Fuente]) async -> [Fuente]
+    /// Piden abrir una sesión en vivo ("sala" o "camara").
+    func pidenVivo(_ p: Persona, _ pide: Obj) async -> Bool
+    /// Ya se aceptó: hay que ponerle quién escucha.
+    func enVivo(_ v: Vivo, _ pide: Obj)
+    /// La lista que se comparte con ese aparato, o nil.
+    func lista(_ p: Persona) -> ListaComun?
 }
 
 extension Oyente {
@@ -89,6 +108,12 @@ extension Oyente {
     func callo(_ t: Timbre) {}
     func recados(_ p: Persona, _ l: [Recado]) -> Bool { false }
     func carpeta(_ p: Persona) -> Carpeta? { nil }
+    func decidir(_ id: String, _ items: [Item]) -> Bool? { decidir(id) }
+    func llave(_ id: String, _ publica: Data) {}
+    func ajustar(_ t: Traspaso, _ via: String, _ fuentes: [Fuente]) async -> [Fuente] { fuentes }
+    func pidenVivo(_ p: Persona, _ pide: Obj) async -> Bool { false }
+    func enVivo(_ v: Vivo, _ pide: Obj) {}
+    func lista(_ p: Persona) -> ListaComun? { nil }
 }
 
 /// El motor: el mismo idioma que core/ en Kotlin. Si cambias algo aquí, cámbialo allá.
@@ -158,8 +183,9 @@ final class Nodo: @unchecked Sendable {
     func cambiando(_ de: String, _ x: String) -> Bool { l.lock(); defer { l.unlock() }; guard let t = aceptadas[de + x], !t.cancelado, t.estado == .pasando else { return false }; t.cambiando = true; return true }
     private func tomarPase(_ id: String) -> Int64? { l.lock(); defer { l.unlock() }; return pases.removeValue(forKey: id) }
     private func saludar(_ c: Canal, _ tok: String?) async throws -> Obj {
-        var o: Obj = ["t": "hola", "v": 4, "n": nombre(), "k": tipo, "p": puerto]; if let t = tok { o["tok"] = t }
+        var o: Obj = ["t": "hola", "v": 5, "n": nombre(), "k": tipo, "p": puerto]; if let t = tok { o["tok"] = t }
         try await c.mandar(o); let h = try await c.leerJson(); guard h.s("t") == "hola" else { throw Falla.red("no saludó") }; c.version = Int(h.n("v")); c.hola = h
+        await MainActor.run { oyente?.llave(c.idOtro, c.llaveOtro) }
         // Con que uno de los dos encuentre al otro basta: el saludo dice dónde contestar
         let pu = Int(h.n("p")); if c.via == "wifi", (1...65535).contains(pu), let ip = Red.ipDe(c.con) { let q = persona(c, h); await MainActor.run { oyente?.conocido(q, ip, pu) } }
         return h
@@ -190,12 +216,17 @@ final class Nodo: @unchecked Sendable {
     func enviar(a: Persona, _ f: [Fuente], mini: String?, modo: Modo = Modo(), abrir: @escaping (Traspaso) async throws -> Canal) -> Traspaso {
         let t = Traspaso(x: azar(8).hex, envia: true, con: a, items: f.map(\.item), mini: modo.borra > 0 ? nil : mini, modo: modo); oyente?.cambio(t)
         Task.detached(priority: .userInitiated) { [self] in
-            var intentos = 0, llevaba: Int64 = 0
+            var intentos = 0, llevaba: Int64 = 0, cosas = f, temporales: [URL] = []
+            defer { for u in temporales { try? FileManager.default.removeItem(at: u) } }
             while true {
                 do {
                     let c = try await abrir(t); t.canal = c; if t.cancelado { c.cerrar(); throw Falla.alto(porElOtro: false) }
                     c.limite(15); t.via = c.via; t.cortado = false; let h: Obj; if let y = c.hola { h = y } else { h = try await saludar(c, nil) }; let p = persona(c, h); await MainActor.run { t.con = p; self.oyente?.cambio(t) }
-                    try await mandar(c, t, f); return
+                    if t.inicio == nil && t.modo.mudanza == nil, let o = self.oyente {
+                        let l = await o.ajustar(t, c.via, cosas)
+                        if l.count == cosas.count { cosas = l; await MainActor.run { t.cambiar(l.map(\.item)); self.oyente?.cambio(t) } }
+                    }
+                    try await mandar(c, t, &cosas, &temporales); return
                 } catch {
                     t.canal?.cerrar(); if t.hecho > llevaba { llevaba = t.hecho; intentos = 0 } // si avanzó algo, vale la pena seguir insistiendo
                     let mejora = t.mejorando; t.mejorando = false; var seguir = t.inicio != nil && !t.cancelado && (mejora || intentos < 5)
@@ -251,6 +282,37 @@ final class Nodo: @unchecked Sendable {
             while p < x.s { guard let d = try h.read(upToCount: Int(min(Int64(c.trozo), x.s - p))), !d.isEmpty else { throw Falla.red("cambió") }; c.limite(30); try await c.mandar("D", d); p += Int64(d.count) } }
     }
 
+    // MARK: Lista compartida y en vivo
+
+    /// Junta la lista con la del otro. Devuelve listo, no (no la comparte con nosotros) o viejo.
+    func emparejarLista(_ c: Canal, _ k: ListaComun) async throws -> String {
+        defer { c.cerrar() }; c.limite(20); if c.hola == nil { _ = try await saludar(c, nil) }; if c.version < 5 { return "viejo" }
+        try await c.mandar(["t": "lista", "l": k.mapa()]); let r = try await c.leerJson(); if r.s("t") != "si" { return "no" }
+        k.mezclar(r["l"] as? [Obj] ?? []); return "listo"
+    }
+    private func darLista(_ c: Canal, _ p: Persona, _ o: Obj) async {
+        if let k = await MainActor.run(body: { oyente?.lista(p) }) { k.mezclar(o["l"] as? [Obj] ?? []); try? await c.mandar(["t": "si", "l": k.mapa()]) }
+        else { try? await c.mandar(["t": "no"]) }
+        try? await Task.sleep(nanoseconds: 150_000_000); c.cerrar()
+    }
+    /// Abre una sesión en vivo. Espera a que el otro acepte; nil si dijo que no. [preparar] pone quién escucha.
+    func abrirVivo(_ c: Canal, _ p: Persona, _ pide: Obj, _ preparar: (Vivo) -> Void) async throws -> Vivo? {
+        do {
+            c.limite(15); if c.hola == nil { _ = try await saludar(c, nil) }
+            if c.version < 5 { throw Falla.puente("\(p.nombre) tiene una versión vieja de Zas") }
+            var o = pide; o["t"] = "vivo"; c.limite(60); try await c.mandar(o)
+            if try await c.leerJson().s("t") != "si" { c.cerrar(); return nil }
+            let v = Vivo(c, p); preparar(v); Task.detached(priority: .userInitiated) { await v.escuchar() }; return v
+        } catch { c.cerrar(); throw error }
+    }
+    private func atenderVivo(_ c: Canal, _ p: Persona, _ o: Obj) async {
+        c.limite(0)
+        var si = false; if let q = oyente { si = await q.pidenVivo(p, o) }
+        if !si { try? await c.mandar(["t": "no"]); try? await Task.sleep(nanoseconds: 150_000_000); c.cerrar(); return }
+        do { try await c.mandar(["t": "si"]) } catch { c.cerrar(); return }
+        let v = Vivo(c, p); await MainActor.run { oyente?.enVivo(v, o) }; await v.escuchar()
+    }
+
     // MARK: Sonar
 
     /// Hace sonar al otro. [cambio] recibe: sonando, no (no nos tiene confianza), viejo, listo (lo callaron), fallo.
@@ -276,14 +338,42 @@ final class Nodo: @unchecked Sendable {
         await t.esperar(); await MainActor.run { oyente?.callo(t) }; try? await c.mandar(["t": "calla"]); try? await Task.sleep(nanoseconds: 150_000_000); c.cerrar()
     }
 
-    private func mandar(_ c: Canal, _ t: Traspaso, _ f: [Fuente]) async throws {
+    private func ofrecer(_ c: Canal, _ t: Traspaso) async throws {
+        let md = t.modo; var o: Obj = ["t": "oferta", "x": t.x, "items": t.items.map(\.mapa)]; if let m = t.mini { o["mini"] = m }
+        if md.borra > 0 { o["borra"] = md.borra }; if md.chat { o["ch"] = true }; if let m = md.mudanza { o["mu"] = m }
+        try await c.mandar(o)
+    }
+    /// Lo que contesta el otro, atendiendo antes lo que quiera ver de la oferta.
+    private func respuesta(_ c: Canal, _ t: Traspaso, _ f: [Fuente]) async throws -> Obj {
+        c.limite(180); var r = try await c.leerJson()
+        while let k = r.s("t"), k == "mini" || k == "trozo" || k == "zip" { try await ensenar(c, t, f, r); c.limite(180); r = try await c.leerJson() }
+        return r
+    }
+    /// Arma los zips que pidieron, solo con lo elegido, y deja la oferta al día.
+    private func recortar(_ t: Traspaso, _ f: inout [Fuente], _ temporales: inout [URL], _ pide: [Obj]) async throws {
+        for m in pide.prefix(50) {
+            let i = Int(m.n("i")); guard f.indices.contains(i), let n = m["q"] as? [NSNumber] else { continue }
+            let x = f[i], cuales = Set(n.map(\.intValue)), aviso = "No se pudo recortar " + x.item.corto
+            guard let u = x.url else { throw Falla.fuente(aviso) }
+            let r = x.raiz ?? u, a = r.startAccessingSecurityScopedResource(); defer { if a { r.stopAccessingSecurityScopedResource() } }
+            let quedan = ZipAdentro.entradas(u).enumerated().filter { cuales.contains($0.offset) }.map(\.element)
+            if quedan.isEmpty { throw Falla.fuente(aviso) }
+            let z = FileManager.default.temporaryDirectory.appendingPathComponent("zas-recorte-" + azar(6).hex + ".zip")
+            temporales.append(z); try ZipAdentro.recortar(u, quedan, en: z)
+            let s = ((try? FileManager.default.attributesOfItem(atPath: z.path))?[.size] as? NSNumber)?.int64Value ?? 0
+            f[i] = Fuente(item: Item(n: x.item.n, s: s, m: x.item.m, d: x.item.d, c: x.item.c), url: z)
+        }
+        let nuevos = f.map(\.item)
+        await MainActor.run { t.cambiar(nuevos); self.oyente?.cambio(t) }
+    }
+
+    private func mandar(_ c: Canal, _ t: Traspaso, _ f: inout [Fuente], _ temporales: inout [URL]) async throws {
         await MainActor.run { t.pin = c.pin; if t.estado == .conectando { t.estado = .esperando }; oyente?.cambio(t) }
         let md = t.modo; if md.borra > 0 && c.version < 4 { throw Falla.fuente("\(t.con.nombre) tiene una versión vieja de Zas y no se borraría. Que la actualice primero") }
-        var o: Obj = ["t": "oferta", "x": t.x, "items": t.items.map(\.mapa)]; if let m = t.mini { o["mini"] = m }
-        if md.borra > 0 { o["borra"] = md.borra }; if md.chat { o["ch"] = true }; if let m = md.mudanza { o["mu"] = m }
-        c.limite(180); try await c.mandar(o); var r = try await c.leerJson()
+        c.limite(180); try await ofrecer(c, t)
         // Antes de contestar, el otro puede querer ver lo que se le ofrece
-        while let k = r.s("t"), k == "mini" || k == "trozo" { try await ensenar(c, t, f, r); c.limite(180); r = try await c.leerJson() }
+        var r = try await respuesta(c, t, f)
+        if r.s("t") == "recorta" { try await recortar(t, &f, &temporales, r["l"] as? [Obj] ?? []); try await ofrecer(c, t); r = try await respuesta(c, t, f) }
         if r.s("t") == "no", r.s("por") == "alto" { throw Falla.alto(porElOtro: true) }
         if r.s("t") == "no" { throw Falla.rechazo(r.s("por") ?? "rechazo") }; guard r.s("t") == "si" else { throw Falla.red("respuesta rara") }
         let desde = (r["desde"] as? [NSNumber])?.map(\.int64Value) ?? []
@@ -337,7 +427,11 @@ final class Nodo: @unchecked Sendable {
     private func ensenar(_ c: Canal, _ t: Traspaso, _ l: [Fuente], _ m: Obj) async throws {
         var d = Data(); let i = Int(m.n("i"))
         if l.indices.contains(i), !l[i].item.enOferta, t.modo.borra == 0, let u = l[i].url { let f = l[i]
-            if m.s("t") == "mini" { let b = await Miniaturas.jpeg(f, CGFloat(min(2000, max(64, m.n("l"))))); if let b = b, b.count < 3_000_000 { d = b } } else {
+            if m.s("t") == "zip" {
+                let r = f.raiz ?? u, s = r.startAccessingSecurityScopedResource(); defer { if s { r.stopAccessingSecurityScopedResource() } }
+                let e = ZipAdentro.entradas(u)
+                if !e.isEmpty && e.count <= 4000 { let j = json(["l": e.map { ["n": $0.texto, "s": $0.tam] as Obj }]); if j.count < 3_500_000 { d = j } }
+            } else if m.s("t") == "mini" { let b = await Miniaturas.jpeg(f, CGFloat(min(2000, max(64, m.n("l"))))); if let b = b, b.count < 3_000_000 { d = b } } else {
                 let a = m.n("a"), n = Int(min(min(m.n("n"), Int64(c.trozo)), f.item.s - a)), r = f.raiz ?? u, s = r.startAccessingSecurityScopedResource(); defer { if s { r.stopAccessingSecurityScopedResource() } }
                 if a >= 0, n > 0, let h = try? FileHandle(forReadingFrom: u) { defer { try? h.close() }; if (try? h.seek(toOffset: UInt64(a))) != nil, let b = try? h.read(upToCount: n), b.count == n { d = b } } } }
         try await c.mandar("D", d)
@@ -409,9 +503,9 @@ final class Nodo: @unchecked Sendable {
         var tr: Traspaso?, ent: Entrante?, mio = false; defer { if mio { tr?.enUso = false } }
         do {
             c.limite(60); let o = try await c.leerJson(); let quien = persona(c, h)
-            switch o.s("t") { case "suena": await timbrar(c, quien); return; case "chat": await oir(c, quien, o); return; case "carpeta": try await compartirla(c, quien, o); return; default: break }
+            switch o.s("t") { case "suena": await timbrar(c, quien); return; case "chat": await oir(c, quien, o); return; case "carpeta": try await compartirla(c, quien, o); return; case "lista": await darLista(c, quien, o); return; case "vivo": await atenderVivo(c, quien, o); return; default: break }
             guard o.s("t") == "oferta" else { throw Falla.red("no ofreció nada") }
-            let items = (o["items"] as? [Obj] ?? []).map { Item($0) }; guard !items.isEmpty, items.count <= 20000 else { throw Falla.red("oferta inválida") }
+            var items = (o["items"] as? [Obj] ?? []).map { Item($0) }; guard !items.isEmpty, items.count <= 20000 else { throw Falla.red("oferta inválida") }
             let q = quien, clave = q.id + (o.s("x") ?? ""), previo = previa(clave, items)
             // Si aquí ya se canceló y el aviso se perdió en el camino, el otro vuelve a llamar solo: se le repite que no
             if cancelada(clave) { try await c.mandar(["t": "no", "por": "alto"]); try? await Task.sleep(nanoseconds: 150_000_000); c.cerrar(); return }
@@ -422,7 +516,8 @@ final class Nodo: @unchecked Sendable {
             if let a = antes, a !== c { a.cerrar() }; for _ in 0..<100 where t.enUso { try await Task.sleep(nanoseconds: 100_000_000) }; t.enUso = true; mio = true; t.cortado = false; t.cambiando = false
             let mu = t.modo.mudanza.map { q.id + $0 }
             var sola: Bool? = previo != nil || (mu != nil && conocida(mu!)) || (pase ?? tomarPase(q.id)) == t.total ? true : nil
-            if sola == nil { sola = await MainActor.run { () -> Bool? in if let o = self.oyente { return o.decidir(q.id) }; return nil } }
+            let traidos = items
+            if sola == nil { sola = await MainActor.run { () -> Bool? in if let o = self.oyente { return o.decidir(q.id, traidos) }; return nil } }
             await MainActor.run { t.pin = c.pin }
             if sola == false { try await c.mandar(["t": "no", "por": "rechazo"]); try? await Task.sleep(nanoseconds: 100_000_000); c.cerrar(); return }
             var primero: Task<Obj, Error>?
@@ -435,6 +530,20 @@ final class Nodo: @unchecked Sendable {
                 let si = await e.esperar(); await MainActor.run { oyente?.ofertaTerminada(e) }; ent = nil
                 t.aparte = e.aparte; t.omitidos = e.omitidos.filter { items.indices.contains($0) && !items[$0].enOferta }; t.fuera = t.omitidos.reduce(0) { $0 + items[$1].s }
                 if !si { try? await c.mandar(["t": "no", "por": "rechazo"]); try? await Task.sleep(nanoseconds: 150_000_000); c.cerrar(); return }
+                // Quiere solo una parte de algún zip: el que manda lo arma y vuelve a ofrecer
+                let pide = e.recortes.filter { items.indices.contains($0.key) && !t.omitidos.contains($0.key) && !$0.value.isEmpty }
+                if !pide.isEmpty {
+                    try await c.mandar(["t": "recorta", "l": pide.map { ["i": $0.key, "q": $0.value.sorted()] as Obj }])
+                    guard let p = primero else { throw Falla.red("orden inesperado") }
+                    c.limite(180); let n = try await p.value; primero = nil
+                    guard n.s("t") == "oferta", n.s("x") == o.s("x") else { throw Falla.red("orden inesperado") }
+                    let nuevos = (n["items"] as? [Obj] ?? []).map { Item($0) }
+                    // Solo pueden cambiar los zips que se pidieron, y solo para pesar menos
+                    let bien = nuevos.count == items.count && nuevos.indices.allSatisfy { k in pide[k] != nil ? items[k].n == nuevos[k].n && nuevos[k].s <= items[k].s + 65_536 : items[k] == nuevos[k] }
+                    if !bien { throw Falla.red("oferta inválida") }
+                    items = nuevos; let fuera = t.omitidos.reduce(Int64(0)) { $0 + nuevos[$1].s }
+                    await MainActor.run { t.cambiar(nuevos); t.fuera = fuera; oyente?.cambio(t) }
+                }
             }
             if let m = mu { recordarMudanza(m) }; let rsv = t.aparte || t.modo.borra > 0 ? reserva : nil
             if rsv == nil && t.modo.borra > 0 { try await c.mandar(["t": "no", "por": "rechazo"]); try? await Task.sleep(nanoseconds: 150_000_000); c.cerrar(); return }
@@ -457,17 +566,17 @@ final class Nodo: @unchecked Sendable {
                 let m = try await mensaje(); guard m.s("t") == "item", m.n("i") == Int64(i), m.n("desde") == desde[i] else { throw Falla.red("orden inesperado") }
                 if m["falta"] as? Bool == true { t.hecho += x.s - desde[i]; continue }
                 let acusa = c.con is Tubo && c.version >= 3; var dicho = t.hecho
-                var p = desde[i]; let f = try des.abrir(q.id, x, p); defer { try? f.close() }
+                var p = desde[i]; let sal = Escritor(try des.abrir(q.id, x, p)); defer { try? sal.cerrar() }
                 while p < x.s {
                     c.limite(calma); let (tipo, d) = try await c.leer()
                     if tipo != "D" { let q = objeto(Data(d))?.s("t"); if q == "alto" { throw Falla.alto(porElOtro: true) }; if await pausas(t, q) { continue }; throw Falla.red("se esperaban datos") }
                     guard p + Int64(d.count) <= x.s else { throw Falla.red("datos de más") }
-                    try f.write(contentsOf: d); p += Int64(d.count); t.hecho += Int64(d.count); t.medir()
+                    try sal.escribe(Data(d)); p += Int64(d.count); t.hecho += Int64(d.count); t.medir()
                     if acusa, t.hecho - dicho >= 24_000 || p == x.s { dicho = t.hecho; try await c.mandar(["t": "voy", "n": dicho]) }
                     if t.cancelado { throw Falla.alto(porElOtro: false) }
                 }
                 guard try await mensaje().s("t") == "fin" else { throw Falla.red("faltó el final") }
-                try? f.close(); if t.omitidos.contains(i) || ya[i] != nil { continue }; let u = try await guardar(x, i); await MainActor.run { t.lugares[i] = u }
+                try sal.cerrar(); if t.omitidos.contains(i) || ya[i] != nil { continue }; let u = try await guardar(x, i); await MainActor.run { t.lugares[i] = u }
             }
             try await c.mandar(["t": "listo"]); t.hecho = t.total; await MainActor.run { t.estado = .listo; t.fin = Date(); oyente?.cambio(t) }
             c.limite(3); _ = try? await mensaje(); c.cerrar()

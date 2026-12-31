@@ -67,7 +67,9 @@ struct Fuente: Identifiable {
 }
 
 final class Traspaso: ObservableObject, Identifiable, @unchecked Sendable {
-    let x: String, envia: Bool, items: [Item], mini: String?, total: Int64, modo: Modo
+    let x: String, envia: Bool, mini: String?, modo: Modo
+    /// Cambian solo si se recorta un zip o se manda una foto más ligera.
+    private(set) var items: [Item], total: Int64
     var id: String { x + (envia ? "e" : "r") }
     // Estos los cambia solo el hilo principal
     @Published var con: Persona
@@ -98,6 +100,7 @@ final class Traspaso: ObservableObject, Identifiable, @unchecked Sendable {
     private var marcaT = Date.distantPast, marcaN: Int64 = 0
 
     init(x: String, envia: Bool, con: Persona, items: [Item], mini: String? = nil, modo: Modo = Modo()) { self.modo = modo; self.x = x; self.envia = envia; self.con = con; self.items = items; self.mini = mini; total = items.reduce(0) { $0 + $1.s } }
+    func cambiar(_ l: [Item]) { objectWillChange.send(); items = l; total = l.reduce(0) { $0 + $1.s } }
     var fraccion: Double { estado == .listo ? 1 : total - fuera <= 0 ? 0 : min(1, max(0, Double(hecho - fuera) / Double(total - fuera))) }
     var faltan: Int64 { velocidad > 0 ? (total - hecho) / velocidad : -1 }
     func medir() {

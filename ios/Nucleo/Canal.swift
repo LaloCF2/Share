@@ -159,7 +159,12 @@ final class Canal: @unchecked Sendable {
         var o = Data(capacity: d.count + 21); withUnsafeBytes(of: UInt32(claro.count + 16).bigEndian) { o.append(contentsOf: $0) }; o.append(s.ciphertext); o.append(s.tag)
         con.lleva(o) { [turno] e in turno.soltar(e) }
     }
-    func mandar(_ tipo: Character, _ d: Data) async throws { try await turno.tomar(); try sellarYMandar(tipo.asciiValue!, d) }
+    func mandar(_ tipo: Character, _ d: Data) async throws {
+        // Por Bluetooth, lo que se pueda apretar (texto, XML, JSON) viaja apretado y pesa mucho menos
+        var t = tipo, x = d
+        if tipo == "D", version >= 5, con is Tubo, let z = Aprieta.apretar(d) { t = "Z"; x = z }
+        try await turno.tomar(); try sellarYMandar(t.asciiValue!, x)
+    }
     func mandar(_ o: Obj) async throws { try await mandar("J", json(o)) }
 
     func leer() async throws -> (Character, Data) {
@@ -167,7 +172,9 @@ final class Canal: @unchecked Sendable {
         guard l >= 17, l <= Canal.maximo else { throw Falla.red("registro inválido") }
         let d = try await Red.leer(con, l)
         let c = try AES.GCM.open(.init(nonce: Canal.iv(nRec), ciphertext: d.prefix(l - 16), tag: d.suffix(16)), using: kRec); nRec += 1
-        return (Character(UnicodeScalar(c[c.startIndex])), c.dropFirst())
+        let tipo = Character(UnicodeScalar(c[c.startIndex]))
+        if tipo == "Z" { return ("D", try Aprieta.soltar(Data(c.dropFirst()), tope: Canal.bloque)) }
+        return (tipo, c.dropFirst())
     }
     func leerJson() async throws -> Obj {
         let (t, d) = try await leer(); guard t == "J", let o = objeto(Data(d)) else { throw Falla.red("se esperaba un mensaje") }
