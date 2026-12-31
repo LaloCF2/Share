@@ -121,4 +121,14 @@ fun nuevas(base: File) {
     ver("de lejos: un recado alterado se descarta", b2.abrir(k1.pub, k2.id, guardado[0].third.reversed()) == null)
     s.stop(0)
     listOf(a, b, c).forEach { it.n.apagar() }
+
+    val br = com.lalocf.zas.core.Brujula()
+    for (g in 0 until 90 step 10) br.anota(g.toFloat(), -60)
+    ver("brújula: con un pedazo de vuelta no señala", br.hacia() == null)
+    for (vuelta in 0..1) for (g in 0 until 360 step 10) { val d = Math.toRadians((g - 120).toDouble()); br.anota(g.toFloat(), (-70 + 9 * Math.cos(d)).toInt()) }
+    val h = br.hacia()
+    ver("brújula: señala donde llega más fuerte", h != null && kotlin.math.abs(h - 120f) < 25f)
+    val plana = com.lalocf.zas.core.Brujula(); for (g in 0 until 360 step 10) plana.anota(g.toFloat(), -70 + g % 2)
+    ver("brújula: señal pareja no señala", plana.hacia() == null)
+    val med = com.lalocf.zas.core.Mediana(); med.llega(0, -60); med.llega(100, -60); ver("mediana: un brinco no cuenta", med.llega(200, -95) == -60f)
 }

@@ -21,11 +21,14 @@ import java.util.concurrent.ConcurrentHashMap
 class Senal {
     @Volatile var valor = 0f; private set
     @Volatile var cuando = 0L; private set
-    private val antes = ArrayDeque<Pair<Long, Float>>()
+    /** La lectura tal cual llegó, para saber hacia dónde pega más fuerte. */
+    @Volatile var crudo = 0; private set
+    private val antes = ArrayDeque<Pair<Long, Float>>(); private val mediana = Mediana()
     @Synchronized fun llega(rssi: Int) {
-        if (rssi >= 0 || rssi < -120) return; val t = System.currentTimeMillis()
-        // La señal brinca mucho aunque nadie se mueva: se suaviza, y más despacio cuando baja que cuando sube
-        valor = if (t - cuando > 6000) rssi.toFloat() else valor + (rssi - valor) * if (rssi > valor) .35f else .18f
+        if (rssi >= 0 || rssi < -120) return; val t = System.currentTimeMillis(); crudo = rssi
+        // La señal brinca mucho aunque nadie se mueva: primero se quitan los brincos sueltos y luego se suaviza, más despacio cuando baja que cuando sube
+        val m = mediana.llega(t, rssi)
+        valor = if (t - cuando > 6000) m else valor + (m - valor) * if (m > valor) .45f else .25f
         cuando = t; antes.addLast(t to valor); while (antes.isNotEmpty() && t - antes.first().first > 5000) antes.removeFirst()
     }
     /** De 0 (apenas se siente) a 1 (pegado). */

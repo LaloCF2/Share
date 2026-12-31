@@ -3,6 +3,11 @@ package com.lalocf.zas.ui
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.*
 import androidx.compose.animation.togetherWith
@@ -63,7 +68,7 @@ private fun que(tan: Float) = when { tan > .84f -> "Lo tienes al lado"; tan > .6
     Text(when { viva && rumbo > 0 -> "Te estás acercando"; viva && rumbo < 0 -> "Te estás alejando"; viva -> "Camina despacio: el vaso se llena cuando te acercas"; aqui -> "No se siente su Bluetooth, así que no sé qué tan cerca. Hazlo sonar"; v != null -> "Lo viste ${hace(v.t)}"; else -> "Zas lo ubica cuando tiene la app abierta y el Bluetooth encendido" },
         Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 18.dp), color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
 
-    if (aqui) { val s = Zas.sonando?.takeIf { it.clave == e.clave }?.estado
+    if (aqui) { HaciaDonde(e0.clave, sabor(e.id)); val s = Zas.sonando?.takeIf { it.clave == e.clave }?.estado
         Grande(when (s) { "llamando" -> "Llamando…"; "sonando" -> "Dejar de sonar"; else -> "Hacer sonar" }, Modifier.fillMaxWidth(), suave = s == "sonando", activo = s != "llamando") { if (s == "sonando") Zas.dejarDeSonar() else Zas.hacerSonar(e) }
         when (s) { "no" -> "${e.nombre} no te tiene de confianza. En ese aparato, deja presionado el tuyo y activa “De confianza”"; "viejo" -> "${e.nombre} tiene una versión vieja de Zas. Actualízala"; "fallo" -> "No se pudo avisar. Acércate un poco más"; "listo" -> "Ya lo encontraron"; else -> null }?.let { Text(it, Modifier.fillMaxWidth().padding(top = 10.dp), style = MaterialTheme.typography.bodyMedium, color = if (s == "listo") cs.primary else cs.error, textAlign = TextAlign.Center) }
         Spacer(Modifier.height(10.dp))
@@ -76,6 +81,44 @@ private fun que(tan: Float) = when { tan > .84f -> "Lo tienes al lado"; tan > .6
         Renglon(Icons.Rounded.NetworkCheck, "Probar la conexión", if (l.isEmpty()) "Dice por dónde se pueden ver y qué falta encender" else null) { if (!va) { l.clear(); va = true; Zas.probar(e) { b, t -> l.add(b to t) }; Zas.principal.postDelayed({ va = false }, 4000) } }
         for ((b, t) in l) Row(Modifier.padding(horizontal = 20.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) { Icon(if (b) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline, if (b) "Bien" else "Falta", Modifier.size(20.dp), tint = if (b) sabor("000002") else cs.error); Text(t, style = MaterialTheme.typography.bodyMedium) }
         if (l.isNotEmpty()) TextButton({ Acciones.copiar(c, Bitacora.todo(c)); Zas.decir("Registro copiado") }, Modifier.padding(start = 8.dp)) { Text("Copiar el registro") } }
+}
+
+/** La flecha: se da una vuelta y se anota por dónde llega más fuerte, con el giroscopio. Sin permisos. */
+@Composable private fun HaciaDonde(clave: String, color: Color) {
+    val c = LocalContext.current; val cs = MaterialTheme.colorScheme
+    val sm = remember { c.getSystemService(SensorManager::class.java) }
+    val giro = remember { sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) }; val gravedad = remember { sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) }
+    if (sm == null || giro == null || gravedad == null) return
+    var va by remember { mutableStateOf(false) }; var vuelta by remember { mutableIntStateOf(0) }
+    if (!va) { Grande("Buscar hacia dónde está", Modifier.fillMaxWidth(), suave = true) { va = true }; Spacer(Modifier.height(10.dp)); return }
+    var rumbo by remember { mutableFloatStateOf(0f) }; var cubierto by remember { mutableFloatStateOf(0f) }; var hacia by remember { mutableStateOf<Float?>(null) }
+    DisposableEffect(vuelta) {
+        rumbo = 0f
+        val oye = object : SensorEventListener {
+            var arriba = floatArrayOf(0f, 0f, 1f); var antes = 0L
+            override fun onSensorChanged(e: SensorEvent) {
+                if (e.sensor.type == Sensor.TYPE_GRAVITY) { val n = kotlin.math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]); if (n > 1f) arriba = floatArrayOf(e.values[0] / n, e.values[1] / n, e.values[2] / n); return }
+                // Lo que se giró alrededor de la vertical desde la lectura anterior, en el sentido del reloj
+                if (antes > 0) rumbo -= Math.toDegrees(((e.values[0] * arriba[0] + e.values[1] * arriba[1] + e.values[2] * arriba[2]) * (e.timestamp - antes) * 1e-9)).toFloat()
+                antes = e.timestamp
+            }
+            override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+        }
+        sm.registerListener(oye, gravedad, SensorManager.SENSOR_DELAY_GAME); sm.registerListener(oye, giro, SensorManager.SENSOR_DELAY_GAME)
+        onDispose { sm.unregisterListener(oye) }
+    }
+    LaunchedEffect(vuelta) {
+        val b = Brujula(); var visto = 0L; cubierto = 0f; hacia = null
+        while (true) { val s = Rastro.senales[clave]; if (s != null && s.cuando != visto) { visto = s.cuando; b.anota(rumbo, s.crudo); cubierto = b.cubierto; hacia = b.hacia() }; kotlinx.coroutines.delay(60) }
+    }
+    Box(Modifier.fillMaxWidth().height(130.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(progress = { cubierto }, modifier = Modifier.size(120.dp), color = color, strokeWidth = 7.dp)
+        val h = hacia
+        if (h != null) Icon(Icons.Rounded.Navigation, "Por allá", Modifier.size(70.dp).graphicsLayer { rotationZ = h - rumbo }, tint = color) else Icon(Icons.Rounded.Autorenew, null, Modifier.size(44.dp), tint = cs.onSurfaceVariant)
+    }
+    Text(if (hacia != null) "La flecha señala por dónde pega más fuerte. Camina unos pasos y da otra vuelta para afinar" else if (cubierto < .75f) "Con el teléfono frente a ti, da una vuelta completa despacio" else "Se siente parejo por todos lados. Aléjate de paredes o metal y sigue girando",
+        Modifier.fillMaxWidth().padding(vertical = 8.dp), color = cs.onSurfaceVariant, textAlign = TextAlign.Center)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { TextButton({ vuelta++ }) { Text("Empezar de nuevo") }; TextButton({ va = false }) { Text("Quitar la flecha") } }
 }
 
 /** Alguien está buscando este teléfono. */

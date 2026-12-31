@@ -1,3 +1,4 @@
+import CoreMotion
 import AudioToolbox
 import AVFoundation
 import CoreLocation
@@ -10,10 +11,13 @@ struct Visto: Codable, Equatable { var t: Date; var la: Double?, lo: Double? }
 /// Qué tan fuerte llega el Bluetooth de un aparato. No dice hacia dónde está, solo qué tan cerca.
 struct Senal {
     private(set) var valor = 0.0, cuando = Date.distantPast; private var antes: [(Date, Double)] = []
+    /// La lectura tal cual llegó, para saber hacia dónde pega más fuerte.
+    private(set) var crudo = 0; private var mediana = Mediana()
     mutating func llega(_ rssi: Int) {
-        guard rssi < 0, rssi > -120 else { return }; let t = Date(), r = Double(rssi)
-        // La señal brinca mucho aunque nadie se mueva: se suaviza, y más despacio cuando baja que cuando sube
-        valor = t.timeIntervalSince(cuando) > 6 ? r : valor + (r - valor) * (r > valor ? 0.35 : 0.18); cuando = t; antes.append((t, valor)); antes.removeAll { t.timeIntervalSince($0.0) > 5 }
+        guard rssi < 0, rssi > -120 else { return }; let t = Date(); crudo = rssi
+        // La señal brinca mucho aunque nadie se mueva: primero se quitan los brincos sueltos y luego se suaviza, más despacio cuando baja que cuando sube
+        let r = mediana.llega(t, rssi)
+        valor = t.timeIntervalSince(cuando) > 6 ? r : valor + (r - valor) * (r > valor ? 0.45 : 0.25); cuando = t; antes.append((t, valor)); antes.removeAll { t.timeIntervalSince($0.0) > 5 }
     }
     /// De 0 (apenas se siente) a 1 (pegado).
     var nivel: Double { min(1, max(0.04, (valor + 95) / 50)) }
@@ -22,6 +26,35 @@ struct Senal {
     var viva: Bool { Date().timeIntervalSince(cuando) < 9 }
     /// 1: te acercas, -1: te alejas, 0: igual.
     var rumbo: Int { guard let v = antes.first, cuando.timeIntervalSince(v.0) > 2 else { return 0 }; let d = valor - v.1; return d > 3.5 ? 1 : d < -3.5 ? -1 : 0 }
+}
+
+/// Cuánto ha girado quien busca, con el giroscopio. No pide permiso ni sabe dónde está el norte: solo cuánto se volteó.
+@MainActor final class Giro: ObservableObject {
+    @Published var rumbo = 0.0
+    @Published var cubierto = 0.0
+    @Published var hacia: Double?
+    @Published var activo = false
+    private let m = CMMotionManager(); private var antes: TimeInterval = 0, visto = Date.distantPast, brujula = Brujula()
+    var puede: Bool { m.isDeviceMotionAvailable }
+    func empezar(_ senal: @escaping () -> Senal?) {
+        parar(); guard m.isDeviceMotionAvailable else { return }
+        brujula = Brujula(); rumbo = 0; cubierto = 0; hacia = nil; antes = 0; activo = true
+        m.deviceMotionUpdateInterval = 1 / 30
+        m.startDeviceMotionUpdates(to: .main) { [weak self] d, _ in
+            guard let d = d else { return }
+            Task { @MainActor in
+                guard let s = self, s.activo else { return }
+                // Lo que se giró alrededor de la vertical desde la lectura anterior, en el sentido del reloj
+                let w = d.rotationRate, g = d.gravity
+                if s.antes > 0 { s.rumbo += (w.x * g.x + w.y * g.y + w.z * g.z) * (d.timestamp - s.antes) * 180 / Double.pi }
+                s.antes = d.timestamp
+                if let x = senal(), x.cuando != s.visto {
+                    s.visto = x.cuando; s.brujula.anota(s.rumbo, x.crudo); s.cubierto = s.brujula.cubierto; s.hacia = s.brujula.hacia
+                }
+            }
+        }
+    }
+    func parar() { m.stopDeviceMotionUpdates(); activo = false }
 }
 
 /// Lo que fue pasando al conectar, para saber por qué algo no jala. No lleva nada de lo que se manda.
@@ -91,6 +124,7 @@ struct UbicarV: View {
     @EnvironmentObject var z: Zas; let e0: Equipo; @Environment(\.dismiss) private var cerrar; @Environment(\.accessibilityReduceMotion) private var quieto
     @State private var nivel = 0.0; @State private var viva = false; @State private var rumbo = 0; @State private var ondas = false; @State private var mas = false; @State private var toque = Date.distantPast
     private let golpe = UIImpactFeedbackGenerator(style: .soft)
+    @StateObject private var giro = Giro()
     private var e: Equipo { z.equipos[e0.clave] ?? e0 }; private var aqui: Bool { z.equipos[e0.clave] != nil }
     private var suena: Bool { z.sonando == "sonando" }
     private var frase: String { viva ? que(nivel) : aqui ? "Está en tu mismo Wi-Fi" : "No está cerca" }
@@ -103,7 +137,7 @@ struct UbicarV: View {
         .preferredColorScheme(.dark)
         .sheet(isPresented: $mas) { MasV(e: e, aqui: aqui).environmentObject(z).tint(.jamaica).media() }
         .onChange(of: suena) { ondas = $0 }
-        .onDisappear { z.dejarDeSonar() }
+        .onDisappear { z.dejarDeSonar(); giro.parar() }
         .task { while !Task.isCancelled { sentir(); try? await Task.sleep(nanoseconds: 200_000_000) } }
     }
     private func sentir() {
@@ -117,7 +151,11 @@ struct UbicarV: View {
             ForEach(0..<3) { i in Circle().stroke(Color.white.opacity(0.16), lineWidth: 1.5).frame(width: m * (0.42 + 0.26 * CGFloat(i))) }
             if suena && !quieto { ForEach(0..<2) { i in onda(m, Double(i) * 0.6) } }
             Circle().fill(Color.white.opacity(viva ? 0.95 : 0.35)).frame(width: lado).animation(.spring(response: 0.7, dampingFraction: 0.75), value: nivel)
-            Image(systemName: iconoTipo(e.tipo)).font(.system(size: m * 0.12, weight: .medium)).foregroundStyle(viva ? sabor(e.id) : Color.white)
+            if giro.activo {
+                Circle().trim(from: 0, to: giro.cubierto).stroke(Color.white, style: .init(lineWidth: 6, lineCap: .round)).rotationEffect(.degrees(-90)).frame(width: m * 0.94)
+                if let h = giro.hacia { Image(systemName: "location.north.fill").font(.system(size: m * 0.2, weight: .bold)).foregroundStyle(viva ? sabor(e.id) : Color.white).rotationEffect(.degrees(h - giro.rumbo)) }
+                else { Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: m * 0.12, weight: .medium)).foregroundStyle(viva ? sabor(e.id) : Color.white) }
+            } else { Image(systemName: iconoTipo(e.tipo)).font(.system(size: m * 0.12, weight: .medium)).foregroundStyle(viva ? sabor(e.id) : Color.white) }
         }
     }
     private func onda(_ m: CGFloat, _ tarda: Double) -> some View { Circle().stroke(Color.white.opacity(ondas ? 0 : 0.7), lineWidth: 4).frame(width: m * (ondas ? 0.96 : 0.4)).animation(.easeOut(duration: 1.2).repeatForever(autoreverses: false).delay(tarda), value: ondas) }
@@ -130,6 +168,7 @@ struct UbicarV: View {
             if let t = queja { Text(t).font(.subheadline.weight(.medium)).padding(.top, 4).fixedSize(horizontal: false, vertical: true) }
             HStack(spacing: 14) {
                 if aqui { boton(suena ? "Callar" : z.sonando == "llamando" ? "Llamando…" : "Sonar", suena ? "speaker.slash.fill" : "speaker.wave.3.fill") { if suena { z.dejarDeSonar() } else { z.hacerSonar(e) } }.disabled(z.sonando == "llamando") }
+                if aqui && giro.puede { boton(giro.activo ? "Quitar flecha" : "Hacia dónde", "location.north.line.fill") { if giro.activo { giro.parar() } else { let k = e0.clave; giro.empezar { [z] in z.senales[k] } } } }
                 if let a = v?.la, let o = v?.lo { boton("Mapa", "map.fill") { mapa(a, o) } }
                 boton("Más", "ellipsis") { mas = true }
             }.padding(.top, 20)
@@ -137,7 +176,7 @@ struct UbicarV: View {
     }
     private func mapa(_ a: Double, _ o: Double) { let m = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: a, longitude: o))); m.name = "Aquí viste a \(e.nombre)"; m.openInMaps() }
     private var queja: String? { switch z.sonando { case "no": return "\(e.nombre) no te tiene de confianza. En ese aparato, deja presionado el tuyo y activa “De confianza”."; case "viejo": return "\(e.nombre) tiene una versión vieja de Zas. Actualízala."; case "fallo": return "No se pudo avisar. Acércate un poco más."; case "listo": return "Ya lo encontraron."; default: return nil } }
-    private func detalle(_ v: Visto?) -> String { if viva { return rumbo > 0 ? "Te estás acercando" : rumbo < 0 ? "Te estás alejando" : "Camina despacio: el círculo crece cuando te acercas" }; if aqui { return "No se siente su Bluetooth, así que no sé qué tan cerca. Hazlo sonar" }; return v.map { "Lo viste \(hace($0.t))" } ?? "Zas lo ubica cuando tiene la app abierta y el Bluetooth encendido" }
+    private func detalle(_ v: Visto?) -> String { if giro.activo { return giro.hacia != nil ? "La flecha señala por dónde pega más fuerte. Camina unos pasos y da otra vuelta para afinar" : giro.cubierto < 0.75 ? "Con el iPhone frente a ti, da una vuelta completa despacio" : "Se siente parejo por todos lados. Aléjate de paredes o metal y sigue girando" }; if viva { return rumbo > 0 ? "Te estás acercando" : rumbo < 0 ? "Te estás alejando" : "Camina despacio: el círculo crece cuando te acercas" }; if aqui { return "No se siente su Bluetooth, así que no sé qué tan cerca. Hazlo sonar" }; return v.map { "Lo viste \(hace($0.t))" } ?? "Zas lo ubica cuando tiene la app abierta y el Bluetooth encendido" }
     private func boton(_ t: String, _ i: String, _ f: @escaping () -> Void) -> some View { Button(action: f) { VStack(spacing: 8) { Image(systemName: i).font(.title2).frame(width: 66, height: 66).background(.white.opacity(0.2), in: Circle()); Text(t).font(.footnote.weight(.medium)) } }.buttonStyle(Hundir()) }
 }
 private struct MasV: View {
