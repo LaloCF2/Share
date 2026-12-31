@@ -204,7 +204,7 @@ struct VerZipV: View {
         }.navigationViewStyle(.stack).tint(.jamaica)
         .task {
             guard l == nil else { return }
-            let x = await e.contenido(i); l = x; falla = x == null
+            let x = await e.contenido(i); l = x; falla = x == nil
             if let x = x, let q = quiere[i] { no = Set(x.indices).subtracting(q) }
         }
     }

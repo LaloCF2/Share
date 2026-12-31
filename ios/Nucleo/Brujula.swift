@@ -27,7 +27,12 @@ struct Brujula {
             for k in 1..<n { if let x = v[(i + k) % n] { b = x; break } }
             lleno[i] = (a + b) / 2
         }
-        let suave: [Double] = (0..<n).map { i in (lleno[(i + n - 1) % n] + 2 * lleno[i] + lleno[(i + 1) % n]) / 4 }
+        var suave = [Double](repeating: 0, count: n)
+        for i in 0..<n {
+            let antes: Double = lleno[(i + n - 1) % n], despues: Double = lleno[(i + 1) % n]
+            let suma: Double = antes + despues + 2.0 * lleno[i]
+            suave[i] = suma / 4.0
+        }
         guard let bajo = suave.min(), let alto = suave.max(), alto - bajo >= 4 else { return nil }
         var x = 0.0, y = 0.0, todo = 0.0
         for i in 0..<n {

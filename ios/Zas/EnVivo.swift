@@ -53,7 +53,8 @@ final class Audio: @unchecked Sendable {
     func cerrar() {
         guard abierto else { return }
         callar(); abierto = false; bocina.stop(); motor.stop(); l.lock(); enCola = 0; l.unlock()
-        if !Despierto.yo.activo { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+        // Se suelta el audio si nada más lo está usando
+        Task { @MainActor in if !self.abierto && !Despierto.yo.activo { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) } }
     }
 }
 

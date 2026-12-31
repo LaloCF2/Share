@@ -90,16 +90,15 @@ struct Platica: Codable, Identifiable, Equatable { var id: String, nombre: Strin
 }
 
 struct Charlas: View {
-    @EnvironmentObject var z: Zas; @ObservedObject var p: Platicas; @State private var va: String?; @State private var llamar = false
+    @EnvironmentObject var z: Zas; @ObservedObject var p: Platicas; @State private var va: String?
     private var l: [Platica] { p.todas.values.filter { !$0.l.isEmpty }.sorted { $0.l.last!.cuando > $1.l.last!.cuando } }
     @ObservedObject private var sala = SalaZas.yo
     private var cerca: [Equipo] { let ya = Set(l.map(\.id)); return z.equipos.values.filter { $0.id.count == 16 && !ya.contains($0.id) }.sorted { $0.nombre < $1.nombre } }
     var body: some View {
-        Group { List { Section { Button { llamar = true } label: { cajon("phone.and.waveform", "Walkie-talkie", sala.activa ? "Abierto. Toca para volver" : "Habla y escribe con los de cerca") }.foregroundStyle(.primary)
+        Group { List { Section { Button { sala.viendo = true } label: { cajon("phone.and.waveform", "Walkie-talkie", sala.activa ? "Abierto. Toca para volver" : "Habla y escribe con los de cerca") }.foregroundStyle(.primary)
                     NavigationLink { ListaV() } label: { cajon("checklist", "Lista compartida", "Mandado y pendientes entre tus aparatos") } }
                 if l.isEmpty && cerca.isEmpty { Section { Text("Aquí van a salir los aparatos que se encuentren, por Wi-Fi o Bluetooth.").foregroundStyle(.secondary) } }
                 if !l.isEmpty { Section { ForEach(l) { q in fila(q) } } }; if !cerca.isEmpty { Section("Están cerca") { ForEach(cerca) { e in nuevo(e) } } } } }
-        .sheet(isPresented: $llamar) { LlamarV().environmentObject(z).tint(.jamaica) }
         .navigationTitle("Chat").onAppear { ir() }.onChange(of: z.abrirChat) { _ in ir() }
         .background(NavigationLink(isActive: Binding(get: { va != nil }, set: { if !$0 { va = nil } })) { if let i = va { Charla(p: p, id: i) } } label: { EmptyView() }.hidden())
     }
