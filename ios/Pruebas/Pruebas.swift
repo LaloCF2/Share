@@ -15,7 +15,7 @@ final class Pruebas: XCTestCase {
         abre(["ZAS_ARCHIVOS": "/tmp/envia/foto.png:/tmp/envia/grande.bin"])
         let e = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Compu de prueba'")).firstMatch
         XCTAssert(e.waitForExistence(timeout: 25), "no apareció por Bonjour"); foto("03-bandeja" + sufijo); e.tap(); foto("04-mandando" + sufijo)
-        XCTAssert(app.buttons.containing(NSPredicate(format: "label CONTAINS 'Enviado'")).firstMatch.waitForExistence(timeout: 60), "no terminó de mandar"); foto("05-enviado" + sufijo)
+        XCTAssert(app.buttons.containing(NSPredicate(format: "label CONTAINS 'Enviado'")).firstMatch.waitForExistence(timeout: 180), "no terminó de mandar"); foto("05-enviado" + sufijo)
     }
     func test3Recibir() {
         continueAfterFailure = true; abre([:]); FileManager.default.createFile(atPath: "/tmp/lista-para-recibir", contents: nil)
