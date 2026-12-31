@@ -170,8 +170,9 @@ def recuadro():
     p = java('mandar', '127.0.0.1:49900', '/tmp/envia/pesado.bin', llave='/tmp/llave-compu', nombre='Compu de prueba')
     ver('el recuadro sale solo al recibir', d(text='Salir').wait(timeout=25)); foto('recuadro-recibe')
     def cuanto(): e = d(textContains=' GB'); return e.get_text() if e.exists else None
-    antes = cuanto(); time.sleep(5); despues = cuanto(); ver('el avance del recuadro se mueve', bool(antes) and antes != despues, f'{antes} / {despues}')
-    if d(text='Salir').exists: d(text='Salir').click(); ver('salir lo esconde', d(text='Salir').wait_gone(timeout=5)); foto('recuadro-salio')
+    antes = cuanto(); time.sleep(1.5); despues = cuanto(); ver('el avance del recuadro se mueve', bool(antes) and antes != despues, f'{antes} / {despues}')
+    if d(text='Salir').click_exists(timeout=1): ver('salir lo esconde', d(text='Salir').wait_gone(timeout=5)); foto('recuadro-salio')
+    else: print('     llegó antes de poder tocar Salir')
     o, _ = p.communicate(timeout=180); d.jsonrpc.setConfigurator({'waitForIdleTimeout': 10000}); ver('sigue pasando después de salir', p.returncode == 0, o[-300:]); adb('rm -f /sdcard/Download/Zas/pesado*')
 def lista():
     toca('Chat'); toca('Lista compartida'); time.sleep(1); d(className='android.widget.EditText').set_text('Tortillas'); time.sleep(.5); d(description='Agregar').click(); time.sleep(6); foto('lista')
