@@ -245,6 +245,8 @@ object Zas {
     /** Traspasos que se mandan reducidos aunque vayan por Wi-Fi, porque así se pidió. */
     private val ligeros = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val pideLigero = java.util.concurrent.atomic.AtomicInteger()
+    /** Envíos que se fueron por Bluetooth porque alguien tenía el Wi-Fi apagado. Se recuerda aunque haya cortes. */
+    private val sinWifi = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     var ligeras by mutableStateOf(false)
     var liberar by mutableStateOf(false)
 
@@ -338,7 +340,7 @@ object Zas {
                 }
             }
             sigue(); val puede = psm > 0 && Build.VERSION.SDK_INT >= 29
-            fun porBt(): Canal { val apagado = !wifiPrendido || !suWifi; val x = b.tubo(psm); queda = true; val c = try { nodo.porTubo(x, id) } catch (y: IOException) { queda = false; throw y }; anota("por Bluetooth"); if (t != null) vigilar(t, c, b, clave, apagado); return c }
+            fun porBt(): Canal { val apagado = !wifiPrendido || !suWifi || t != null && t.x in sinWifi; if (apagado && t != null) sinWifi.add(t.x); val x = b.tubo(psm); queda = true; val c = try { nodo.porTubo(x, id) } catch (y: IOException) { queda = false; throw y }; anota("por Bluetooth"); if (t != null) vigilar(t, c, b, clave, apagado); return c }
             if (t == null) { if (!puede) throw IOException("no contesta"); return porBt() }
             val mio = wifiPrendido
             if (puede && (yaBt || bytes <= CHICO || !mio || !suWifi)) try { return porBt() } catch (x: IOException) {
@@ -383,7 +385,7 @@ object Zas {
             }
             // Recién encendido se le dan unos segundos para caer en el Wi-Fi de siempre antes de armar uno propio
             if (apagado && f != null && f["w"] != false && wifiPrendido && t.total - t.hecho > VALE_RED) {
-                if (++listos >= 3) { anota("ya encendieron el Wi-Fi: se cambia a la red directa"); decir("Wi-Fi encendido: se cambia a uno más rápido"); nodo.mejorar(t); break }
+                if (++listos >= 3) { sinWifi.remove(t.x); anota("ya encendieron el Wi-Fi: se cambia a la red directa"); decir("Wi-Fi encendido: se cambia a uno más rápido"); nodo.mejorar(t); break }
             } else listos = 0
         }
     }

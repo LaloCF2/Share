@@ -73,6 +73,8 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
     /// Solo para lo que está en la bandeja: mandar las fotos más chicas, y borrarlas de aquí al llegar.
     @Published var ligeras = false
     @Published var liberar = false
+    /// Envíos que se fueron por Bluetooth porque alguien tenía el Wi-Fi apagado. Se recuerda aunque haya cortes.
+    private var sinWifi: Set<String> = []
     private var ligeros: Set<String> = [], internet: NWPathMonitor?
     /// Lo que ya se quitó del recuadro de abajo.
     @Published var ocultos: Set<String> = []
@@ -299,7 +301,8 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
             }
         }
         func porBt() async throws -> Canal {
-            let apagado = !Red.wifiPrendido || !suWifi, esIphone = ["iphone", "ipad"].contains(f.s("k") ?? e.tipo)
+            let apagado = !Red.wifiPrendido || !suWifi || (t.map { sinWifi.contains($0.x) } ?? false), esIphone = ["iphone", "ipad"].contains(f.s("k") ?? e.tipo)
+            if apagado, let t = t { sinWifi.insert(t.x) }
             let x = try await k.tubo(psm) { [radio] in radio.soltar(b) }; queda = true
             do { let c = try await nodo.porTubo(x, id: id); Bitacora.pon("por Bluetooth"); if let t = t { vigilar(t, c, k, o.clave, apagado: apagado, iphone: esIphone) }; return c } catch { x.cancel(); throw error }
         }
@@ -345,7 +348,7 @@ struct Registro: Codable, Identifiable { var x: String, envia: Bool, con: String
             let e = equipos[clave], ips = (f?["a"] as? [String] ?? []).filter(Red.privada), p = Int(f?.n("p") ?? 0)
             var l = Red.direcciones().isEmpty ? [] : ips.compactMap { Red.punto($0, p) }; if let x = e?.punto { l.append(x) }
             var comun = false; if !l.isEmpty, let x = try? await Red.conectar(l, limite: 2) { x.cancel(); comun = true }
-            if !comun { if listos >= 3 { Bitacora.pon("ya encendieron el Wi-Fi: se cambia a la red directa"); aviso = "Wi-Fi encendido: se cambia a uno más rápido"; nodo.mejorar(t); return }; continue }
+            if !comun { if listos >= 3 { sinWifi.remove(t.x); Bitacora.pon("ya encendieron el Wi-Fi: se cambia a la red directa"); aviso = "Wi-Fi encendido: se cambia a uno más rápido"; nodo.mejorar(t); return }; continue }
             if let e = e, !ips.isEmpty { vi(Equipo(id: e.id, nombre: "", tipo: "", ips: ips, puerto: p)) }; Bitacora.pon("ya hay Wi-Fi en común: se cambia"); aviso = "Ya comparten Wi-Fi: sigue más rápido"; nodo.mejorar(t); return
         } }
     }
